@@ -1,0 +1,1139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>agent-msg // Feature Brief</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap');
+
+:root {
+  --bg: #0a0e14;
+  --bg-surface: #0d1117;
+  --bg-elevated: #161b22;
+  --bg-accent: #1a2332;
+  --border: #21262d;
+  --border-active: #388bfd;
+  --text: #c9d1d9;
+  --text-muted: #6e7681;
+  --text-bright: #f0f6fc;
+  --green: #3fb950;
+  --green-dim: #238636;
+  --blue: #58a6ff;
+  --purple: #bc8cff;
+  --orange: #d29922;
+  --red: #f85149;
+  --cyan: #39c5cf;
+  --pink: #f778ba;
+  --pulse-green: rgba(63, 185, 80, 0.15);
+  --pulse-blue: rgba(88, 166, 255, 0.15);
+  --pulse-red: rgba(248, 81, 73, 0.15);
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --glow-green: 0 0 20px rgba(63, 185, 80, 0.3);
+  --glow-blue: 0 0 20px rgba(88, 166, 255, 0.3);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) var(--bg);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-x: hidden;
+}
+
+/* Scanline overlay */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: repeating-linear-gradient(
+    transparent,
+    transparent 2px,
+    rgba(0,0,0,0.03) 2px,
+    rgba(0,0,0,0.03) 4px
+  );
+  pointer-events: none;
+  z-index: 9999;
+}
+
+/* Noise texture */
+body::after {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 9998;
+}
+
+.container {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Header */
+.hero {
+  padding: 80px 0 60px;
+  position: relative;
+}
+
+.hero::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-active), transparent);
+}
+
+.hero-label {
+  font-size: 11px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--green);
+  margin-bottom: 16px;
+  opacity: 0;
+  animation: fadeSlideUp 0.6s ease forwards 0.2s;
+}
+
+.hero h1 {
+  font-family: var(--font-mono);
+  font-size: 48px;
+  font-weight: 700;
+  color: var(--text-bright);
+  margin-bottom: 12px;
+  opacity: 0;
+  animation: fadeSlideUp 0.6s ease forwards 0.4s;
+}
+
+.hero h1 span { color: var(--green); }
+
+.hero-sub {
+  font-size: 16px;
+  color: var(--text-muted);
+  max-width: 600px;
+  opacity: 0;
+  animation: fadeSlideUp 0.6s ease forwards 0.6s;
+}
+
+.hero-cmd {
+  margin-top: 32px;
+  padding: 16px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: inline-block;
+  opacity: 0;
+  animation: fadeSlideUp 0.6s ease forwards 0.8s;
+}
+
+.hero-cmd .prompt { color: var(--green); }
+.hero-cmd .flag { color: var(--orange); }
+.hero-cmd .target { color: var(--cyan); }
+.hero-cmd .msg { color: var(--text); }
+
+/* Sections */
+section {
+  padding: 60px 0;
+  position: relative;
+  opacity: 0;
+  transform: translateY(20px);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+
+section.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+section::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+}
+
+.section-label {
+  font-size: 11px;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: var(--blue);
+  margin-bottom: 8px;
+}
+
+.section-title {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--text-bright);
+  margin-bottom: 24px;
+}
+
+/* Pipeline Diagram */
+.pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 32px 0;
+}
+
+.pipeline-step {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.pipeline-step:hover {
+  border-color: var(--border-active);
+  background: var(--bg-accent);
+}
+
+.pipeline-step.active {
+  border-color: var(--green);
+  box-shadow: var(--glow-green);
+}
+
+.pipeline-step.active .step-num {
+  background: var(--green);
+  color: var(--bg);
+}
+
+.step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.step-name {
+  font-weight: 500;
+  color: var(--text-bright);
+  flex: 1;
+}
+
+.step-fn {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.step-arrow {
+  width: 28px;
+  display: flex;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.pipeline-detail {
+  display: none;
+  margin: 0 0 8px;
+  padding: 16px 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.pipeline-detail.show { display: block; }
+
+.pipeline-detail code {
+  background: var(--bg);
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--cyan);
+  font-size: 12px;
+}
+
+.pipeline-detail .data-shape {
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: var(--bg);
+  border-left: 3px solid var(--green);
+  border-radius: 0 4px 4px 0;
+  font-size: 12px;
+  color: var(--green);
+}
+
+/* Walkthrough navigation */
+.walk-nav {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.walk-btn {
+  padding: 8px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.walk-btn:hover {
+  border-color: var(--border-active);
+  color: var(--text-bright);
+}
+
+.walk-btn:active { transform: scale(0.97); }
+
+.walk-counter {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  margin-left: auto;
+}
+
+/* State Machine */
+.states-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.state-card {
+  padding: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.state-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-active);
+}
+
+.state-card.active {
+  border-color: var(--green);
+  box-shadow: var(--glow-green);
+}
+
+.state-card.state-idle .state-indicator { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.state-card.state-typing .state-indicator { background: var(--blue); box-shadow: 0 0 8px var(--blue); }
+.state-card.state-processing .state-indicator { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+.state-card.state-approval .state-indicator { background: var(--red); box-shadow: 0 0 8px var(--red); }
+
+.state-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.state-indicator {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  animation: blink 2s ease infinite;
+}
+
+.state-name {
+  font-weight: 600;
+  color: var(--text-bright);
+  text-transform: uppercase;
+  font-size: 13px;
+  letter-spacing: 1px;
+}
+
+.state-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.state-pattern {
+  font-size: 11px;
+  color: var(--cyan);
+  background: var(--bg);
+  padding: 2px 6px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.state-capture {
+  display: none;
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  color: var(--text-muted);
+}
+
+.state-card.active .state-capture { display: block; }
+.state-capture .hl-green { color: var(--green); }
+.state-capture .hl-blue { color: var(--blue); }
+.state-capture .hl-orange { color: var(--orange); }
+.state-capture .hl-red { color: var(--red); }
+.state-capture .hl-sep { color: var(--text-muted); opacity: 0.5; }
+
+/* Profile System */
+.profile-diagram {
+  margin: 24px 0;
+}
+
+.interface-box {
+  padding: 20px;
+  background: var(--bg-surface);
+  border: 2px solid var(--purple);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.interface-title {
+  font-weight: 600;
+  color: var(--purple);
+  font-size: 15px;
+  margin-bottom: 12px;
+}
+
+.interface-methods {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.method {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.method:hover { background: var(--bg-accent); }
+
+.method-name { color: var(--cyan); font-weight: 500; }
+.method-sig { color: var(--text-muted); }
+
+.impl-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.impl-box {
+  padding: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  transition: all 0.2s ease;
+}
+
+.impl-box:hover { border-color: var(--border-active); }
+
+.impl-name {
+  font-weight: 600;
+  color: var(--text-bright);
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.impl-status {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  display: inline-block;
+  margin-bottom: 10px;
+}
+
+.impl-status.full { background: var(--green-dim); color: var(--green); }
+.impl-status.stub { background: rgba(210, 153, 34, 0.2); color: var(--orange); }
+
+.impl-detail {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.8;
+}
+
+/* Message Format */
+.msg-example {
+  margin: 16px 0;
+  padding: 16px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.msg-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 10px;
+}
+
+.msg-output {
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+.msg-output .header { color: var(--blue); }
+.msg-output .body { color: var(--text-bright); }
+.msg-output .respond { color: var(--text-muted); font-style: italic; }
+.msg-output .cmd { color: var(--cyan); }
+
+/* Design Decisions */
+.decisions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px 0;
+}
+
+.decision {
+  padding: 16px 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--orange);
+  border-radius: 0 8px 8px 0;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.decision:hover { background: var(--bg-accent); }
+.decision.open { border-left-color: var(--green); }
+
+.decision-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.decision-icon {
+  font-size: 16px;
+  transition: transform 0.2s ease;
+}
+
+.decision.open .decision-icon { transform: rotate(90deg); }
+
+.decision-title {
+  font-weight: 600;
+  color: var(--text-bright);
+  font-size: 14px;
+}
+
+.load-bearing {
+  font-size: 10px;
+  padding: 2px 8px;
+  background: rgba(248, 81, 73, 0.15);
+  color: var(--red);
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-left: auto;
+}
+
+.decision-body {
+  display: none;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.8;
+}
+
+.decision.open .decision-body { display: block; }
+
+.decision-body strong { color: var(--text); font-weight: 500; }
+
+/* Failure Modes */
+.failures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.failure-card {
+  padding: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  border-top: 3px solid var(--red);
+}
+
+.failure-trigger {
+  font-weight: 600;
+  color: var(--red);
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.failure-result {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.failure-error {
+  font-size: 11px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-radius: 4px;
+  color: var(--orange);
+  font-family: var(--font-mono);
+}
+
+/* Quiz */
+.quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 24px 0;
+}
+
+.quiz-item {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.quiz-question {
+  padding: 16px 20px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition: background 0.2s ease;
+}
+
+.quiz-question:hover { background: var(--bg-accent); }
+
+.quiz-q-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--purple);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--purple);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.quiz-q-text {
+  font-weight: 500;
+  color: var(--text-bright);
+  font-size: 13px;
+}
+
+.quiz-expand {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 12px;
+  transition: transform 0.2s ease;
+}
+
+.quiz-item.open .quiz-expand { transform: rotate(180deg); }
+
+.quiz-answer {
+  display: none;
+  padding: 0 20px 16px 56px;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.8;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.quiz-item.open .quiz-answer { display: block; }
+.quiz-answer code {
+  background: var(--bg);
+  padding: 2px 6px;
+  border-radius: 3px;
+  color: var(--cyan);
+  font-size: 12px;
+}
+
+/* Animations */
+@keyframes fadeSlideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.3); }
+  70% { box-shadow: 0 0 0 8px rgba(63, 185, 80, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0); }
+}
+
+/* Footer */
+.footer {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.footer a { color: var(--blue); text-decoration: none; }
+</style>
+</head>
+<body>
+
+<div class="container">
+
+<!-- Hero -->
+<div class="hero">
+  <div class="hero-label">feature brief</div>
+  <h1><span>agent-msg</span></h1>
+  <p class="hero-sub">Inter-agent messaging over tmux. Detects TUI state, handles typing conflicts, verifies delivery. One binary, zero coordination overhead.</p>
+  <div class="hero-cmd">
+    <span class="prompt">$</span> agent-msg <span class="flag">-t</span> <span class="target">memory:0.0</span> <span class="flag">-r</span> <span class="msg">"what's your status?"</span>
+  </div>
+</div>
+
+<!-- Section 1: Pipeline Walkthrough -->
+<section id="pipeline">
+  <div class="section-label">01 // Architecture</div>
+  <div class="section-title">Message Send Pipeline</div>
+  <p style="color: var(--text-muted); margin-bottom: 8px; font-size: 13px;">Click a step to see what happens. Use <kbd style="background:var(--bg-elevated);padding:2px 6px;border-radius:3px;border:1px solid var(--border);">&#8592;</kbd> <kbd style="background:var(--bg-elevated);padding:2px 6px;border-radius:3px;border:1px solid var(--border);">&#8594;</kbd> to navigate.</p>
+
+  <div class="pipeline" id="pipelineSteps"></div>
+
+  <div class="walk-nav">
+    <button class="walk-btn" onclick="walkStep(-1)">&larr; Prev</button>
+    <button class="walk-btn" onclick="walkStep(1)">Next &rarr;</button>
+    <div class="walk-counter" id="walkCounter">1 / 12</div>
+  </div>
+</section>
+
+<!-- Section 2: State Machine -->
+<section id="states">
+  <div class="section-label">02 // State Detection</div>
+  <div class="section-title">Claude Code TUI States</div>
+  <p style="color: var(--text-muted); margin-bottom: 8px; font-size: 13px;">Click a state to see the <code style="background:var(--bg-elevated);padding:2px 6px;border-radius:3px;color:var(--cyan);">capture-pane</code> output pattern.</p>
+
+  <div class="states-grid">
+    <div class="state-card state-idle active" onclick="toggleState(this)">
+      <div class="state-header">
+        <div class="state-indicator"></div>
+        <div class="state-name">Idle</div>
+      </div>
+      <div class="state-desc">Ready for input. Prompt visible, empty buffer.</div>
+      <div class="state-pattern">detect: ❯ + empty after it</div>
+      <div class="state-capture"><span class="hl-sep">──────────────────────────────────</span>
+<span class="hl-green">❯ </span>
+<span class="hl-sep">──────────────────────────────────</span>
+  5h:13%(2h40m) wk:33%(1d16h) | ctx:6%
+  <span class="hl-green">&#9655;&#9655; bypass permissions on</span></div>
+    </div>
+
+    <div class="state-card state-typing" onclick="toggleState(this)">
+      <div class="state-header">
+        <div class="state-indicator"></div>
+        <div class="state-name">Typing</div>
+      </div>
+      <div class="state-desc">User has text in the prompt buffer.</div>
+      <div class="state-pattern">detect: ❯ + text after it</div>
+      <div class="state-capture"><span class="hl-sep">──────────────────────────────────</span>
+<span class="hl-green">❯ </span><span class="hl-blue">I was typing something here</span>
+<span class="hl-sep">──────────────────────────────────</span>
+  5h:13%(4h0m) wk:39%(4h0m) | ctx:26%
+  &#9655;&#9655; bypass permissions on</div>
+    </div>
+
+    <div class="state-card state-processing" onclick="toggleState(this)">
+      <div class="state-header">
+        <div class="state-indicator"></div>
+        <div class="state-name">Processing</div>
+      </div>
+      <div class="state-desc">Agent is generating output. Status shows activity.</div>
+      <div class="state-pattern">detect: status line has (running)</div>
+      <div class="state-capture">&#9210; Bash(tmux capture-pane ...)
+  &#9135;  Running...
+
+<span class="hl-sep">──────────────────────────────────</span>
+<span class="hl-green">❯ </span>
+<span class="hl-sep">──────────────────────────────────</span>
+  5h:14%(3h58m) wk:39%(3h58m) | ctx:7%
+  &#9655;&#9655; bypass permissions on <span class="hl-orange">&#183; Research (running)</span></div>
+    </div>
+
+    <div class="state-card state-approval" onclick="toggleState(this)">
+      <div class="state-header">
+        <div class="state-indicator"></div>
+        <div class="state-name">Approval</div>
+      </div>
+      <div class="state-desc">Waiting for tool/plan approval. NEVER inject here.</div>
+      <div class="state-pattern">detect: no ❯, has Allow/(y)/(n)</div>
+      <div class="state-capture"><span class="hl-sep">──────────────────────────────────</span>
+  <span class="hl-red">Allow Bash(rm -rf /tmp/test)?</span>
+  <span class="hl-red">(y) Yes  (n) No  (a) Always allow</span>
+<span class="hl-sep">──────────────────────────────────</span>
+  5h:13%(4h0m) wk:39%(4h0m) | ctx:12%
+  &#9655; default permissions</div>
+    </div>
+  </div>
+</section>
+
+<!-- Section 3: Profile System -->
+<section id="profiles">
+  <div class="section-label">03 // Extensibility</div>
+  <div class="section-title">TUI Profile System</div>
+
+  <div class="profile-diagram">
+    <div class="interface-box">
+      <div class="interface-title">TUIProfile interface</div>
+      <div class="interface-methods">
+        <div class="method"><span class="method-name">DetectTUI</span><span class="method-sig">(capture string) bool</span></div>
+        <div class="method"><span class="method-name">DetectState</span><span class="method-sig">(capture string) State</span></div>
+        <div class="method"><span class="method-name">ParsePromptContent</span><span class="method-sig">(capture string) string</span></div>
+        <div class="method"><span class="method-name">ClearInputKeys</span><span class="method-sig">() []string</span></div>
+        <div class="method"><span class="method-name">SubmitKeys</span><span class="method-sig">() []string</span></div>
+      </div>
+    </div>
+
+    <div style="text-align:center;color:var(--text-muted);margin:8px 0;font-size:20px;">&#9660;</div>
+
+    <div class="impl-row">
+      <div class="impl-box">
+        <div class="impl-name">ClaudeCode</div>
+        <div class="impl-status full">full implementation</div>
+        <div class="impl-detail">
+          Detects via: <code style="background:var(--bg);padding:2px 4px;border-radius:3px;color:var(--cyan);font-size:11px;">\d+h:\d+%\(</code> usage stats<br>
+          Clear: <code style="background:var(--bg);padding:2px 4px;border-radius:3px;color:var(--cyan);font-size:11px;">Escape</code><br>
+          Submit: <code style="background:var(--bg);padding:2px 4px;border-radius:3px;color:var(--cyan);font-size:11px;">Enter</code><br>
+          Prompt: <code style="background:var(--bg);padding:2px 4px;border-radius:3px;color:var(--cyan);font-size:11px;">❯</code> between <code style="background:var(--bg);padding:2px 4px;border-radius:3px;color:var(--cyan);font-size:11px;">─</code> separators
+        </div>
+      </div>
+      <div class="impl-box">
+        <div class="impl-name">Codex</div>
+        <div class="impl-status stub">stub only</div>
+        <div class="impl-detail">
+          Detection: not yet implemented<br>
+          All methods return defaults<br>
+          Ready for patterns once observed
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Section 4: Message Format -->
+<section id="format">
+  <div class="section-label">04 // Protocol</div>
+  <div class="section-title">Message Format</div>
+
+  <div class="msg-example">
+    <div class="msg-label">basic send</div>
+    <div class="msg-output"><span class="header">[agent-msg:0.0 -> memory:0.0]</span> <span class="body">what's your status?</span></div>
+  </div>
+
+  <div class="msg-example">
+    <div class="msg-label">with --respond flag</div>
+    <div class="msg-output"><span class="header">[agent-msg:0.0 -> memory:0.0]</span> <span class="body">what's your status?</span>
+
+<span class="respond">(agent-msg:0.0 has requested a response. Respond with:
+<span class="cmd">`agent-msg -t agent-msg:0.0 &lt;your response&gt;`</span>)</span></div>
+  </div>
+</section>
+
+<!-- Section 5: Design Decisions -->
+<section id="decisions">
+  <div class="section-label">05 // Decisions</div>
+  <div class="section-title">Load-Bearing Design Choices</div>
+  <p style="color: var(--text-muted); margin-bottom: 8px; font-size: 13px;">Changing these = rework. Click to expand rationale.</p>
+
+  <div class="decisions">
+    <div class="decision" onclick="toggleDecision(this)">
+      <div class="decision-header">
+        <span class="decision-icon">&#9654;</span>
+        <span class="decision-title">capture-pane for state detection</span>
+        <span class="load-bearing">load-bearing</span>
+      </div>
+      <div class="decision-body">
+        <strong>Chosen over:</strong> cursor position tracking, process state inspection, tmux hooks.<br><br>
+        <strong>Why:</strong> <code>capture-pane -p</code> gives us the full rendered TUI output as a string. State detection becomes pure string parsing — testable, mockable, no dependency on internal TUI state. The TUI renders its state into the terminal buffer; we read the buffer. No special APIs needed.
+      </div>
+    </div>
+
+    <div class="decision" onclick="toggleDecision(this)">
+      <div class="decision-header">
+        <span class="decision-icon">&#9654;</span>
+        <span class="decision-title">send-keys -l for literal injection</span>
+        <span class="load-bearing">load-bearing</span>
+      </div>
+      <div class="decision-body">
+        <strong>Chosen over:</strong> <code>tmux set-buffer</code> + <code>paste-buffer</code> (atomic paste), raw <code>send-keys</code> without <code>-l</code>.<br><br>
+        <strong>Why:</strong> The <code>-l</code> flag prevents tmux from interpreting key names in the text. Without it, a message containing "Enter" would submit prematurely. <code>paste-buffer</code> was considered for atomicity but may not work with all TUI input components (they might not support terminal paste events).
+      </div>
+    </div>
+
+    <div class="decision" onclick="toggleDecision(this)">
+      <div class="decision-header">
+        <span class="decision-icon">&#9654;</span>
+        <span class="decision-title">Escape to clear CC input</span>
+        <span class="load-bearing">load-bearing</span>
+      </div>
+      <div class="decision-body">
+        <strong>Chosen over:</strong> Ctrl+A/Ctrl+K (readline), Ctrl+U, select-all+delete.<br><br>
+        <strong>Why:</strong> Claude Code's input is a TUI component (Ink/React), not readline. Standard readline shortcuts don't apply. Escape reliably clears the CC input field in all observed states. Discovered empirically through live pane testing.
+      </div>
+    </div>
+
+    <div class="decision" onclick="toggleDecision(this)">
+      <div class="decision-header">
+        <span class="decision-icon">&#9654;</span>
+        <span class="decision-title">2-second typing lull threshold</span>
+      </div>
+      <div class="decision-body">
+        <strong>How it works:</strong> Capture prompt content every 200ms. If content hasn't changed for 2 consecutive seconds, consider the user paused. At 60 WPM, a character lands every ~200ms — a 2s gap is ~10 missing characters, clearly a pause, not a slow typist.<br><br>
+        <strong>Trade-off:</strong> Shorter threshold risks injecting mid-thought. Longer threshold increases delivery latency. 2s balances responsiveness with safety.
+      </div>
+    </div>
+
+    <div class="decision" onclick="toggleDecision(this)">
+      <div class="decision-header">
+        <span class="decision-icon">&#9654;</span>
+        <span class="decision-title">Buffer verification with retry</span>
+      </div>
+      <div class="decision-body">
+        <strong>The problem:</strong> After <code>send-keys</code>, the TUI needs time to render the injected text into its terminal buffer. A single <code>capture-pane</code> check immediately after injection often fails because the TUI hasn't rendered yet.<br><br>
+        <strong>Solution:</strong> Check immediately (no sleep on first attempt), then retry up to 4 more times at 200ms intervals. Gives the TUI up to 1 second to render while still failing fast on actual injection failures.<br><br>
+        <strong>Discovered:</strong> During live testing — initial implementation with a single 100ms delay failed consistently.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Section 6: Failure Modes -->
+<section id="failures">
+  <div class="section-label">06 // Failure Modes</div>
+  <div class="section-title">What Can Go Wrong</div>
+
+  <div class="failures">
+    <div class="failure-card">
+      <div class="failure-trigger">Approval State Refusal</div>
+      <div class="failure-result">Tool detects the target is waiting for y/n input. Injecting would accidentally approve or deny.</div>
+      <div class="failure-error">Error: target pane is in approval state, refusing to inject (would accidentally approve/deny)</div>
+    </div>
+
+    <div class="failure-card">
+      <div class="failure-trigger">Timeout Waiting for Idle</div>
+      <div class="failure-result">Target stays in processing state beyond the --timeout window (default 30s).</div>
+      <div class="failure-error">Error: timed out waiting for idle state (last state: processing)</div>
+    </div>
+
+    <div class="failure-card">
+      <div class="failure-trigger">Buffer Verification Failure</div>
+      <div class="failure-result">Message was sent via send-keys but doesn't appear in the TUI's prompt after 5 attempts.</div>
+      <div class="failure-error">Error: message not found in prompt buffer after injection</div>
+    </div>
+
+    <div class="failure-card">
+      <div class="failure-trigger">Message Too Long</div>
+      <div class="failure-result">Messages over 500 chars may be truncated by tmux's send-keys buffer. Tool warns but attempts delivery.</div>
+      <div class="failure-error">warning: message exceeds 500 chars (612), may be truncated by tmux</div>
+    </div>
+  </div>
+</section>
+
+<!-- Section 7: Quiz -->
+<section id="quiz">
+  <div class="section-label">07 // Check Understanding</div>
+  <div class="section-title">Diagnostic Questions</div>
+
+  <div class="quiz">
+    <div class="quiz-item" onclick="toggleQuiz(this)">
+      <div class="quiz-question">
+        <div class="quiz-q-icon">?</div>
+        <div class="quiz-q-text">What happens if you send to a pane in approval state?</div>
+        <div class="quiz-expand">&#9660;</div>
+      </div>
+      <div class="quiz-answer">
+        The tool <strong style="color:var(--red)">refuses to inject</strong> and exits non-zero. This is a safety check — if keystrokes were sent to a pane showing "Allow Bash? (y/n)", the injected text characters would be interpreted as y/n keypresses, potentially approving a dangerous operation. The state machine checks for approval patterns (Allow, (y), (n), approve) in the prompt area and hard-stops if found.
+      </div>
+    </div>
+
+    <div class="quiz-item" onclick="toggleQuiz(this)">
+      <div class="quiz-question">
+        <div class="quiz-q-icon">?</div>
+        <div class="quiz-q-text">Why does the tool save prompt content before injecting?</div>
+        <div class="quiz-expand">&#9660;</div>
+      </div>
+      <div class="quiz-answer">
+        The user might be mid-typing. If we clear the input to inject our message, their text would be lost. The save-clear-inject-restore cycle preserves whatever was in the prompt buffer: <code>ParsePromptContent</code> captures it, <code>Escape</code> clears the field, the message is injected and submitted, then the saved content is re-typed via <code>send-keys -l</code>. The user sees a brief visual flash but their text is preserved.
+      </div>
+    </div>
+
+    <div class="quiz-item" onclick="toggleQuiz(this)">
+      <div class="quiz-question">
+        <div class="quiz-q-icon">?</div>
+        <div class="quiz-q-text">How does typing detection work?</div>
+        <div class="quiz-expand">&#9660;</div>
+      </div>
+      <div class="quiz-answer">
+        <code>DetectTyping</code> takes two <code>capture-pane</code> snapshots 200ms apart and compares the prompt content parsed from each. If the content changed, the user is actively typing. <code>WaitForLull</code> then polls every 200ms until the content has been stable for 2 consecutive seconds. This prevents injection mid-keystroke — at 60 WPM (~200ms between characters), a 2-second gap is clearly a pause.
+      </div>
+    </div>
+
+    <div class="quiz-item" onclick="toggleQuiz(this)">
+      <div class="quiz-question">
+        <div class="quiz-q-icon">?</div>
+        <div class="quiz-q-text">What's the difference between VerifyInBuffer and VerifyDelivered?</div>
+        <div class="quiz-expand">&#9660;</div>
+      </div>
+      <div class="quiz-answer">
+        Two different checks at different points in the flow:<br><br>
+        <strong style="color:var(--text)">VerifyInBuffer</strong> (pre-submit): After <code>send-keys -l</code>, captures the pane and checks that the message text appears in the prompt area. Proves the injection worked before we press Enter. Retries up to 5 times at 200ms intervals to handle TUI render latency.<br><br>
+        <strong style="color:var(--text)">VerifyDelivered</strong> (post-submit): After pressing Enter, captures the pane and checks that the message text is <em>no longer</em> in the prompt area — meaning the TUI consumed it. Polls 3 times at 500ms intervals. If the message persists in the prompt, submission failed.
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="footer">
+  <p>agent-msg feature brief &mdash; generated 2026-03-18</p>
+</div>
+
+</div>
+
+<script>
+// Pipeline steps data
+const steps = [
+  { name: 'Resolve target', fn: 'ValidateTarget()', detail: 'Validate the tmux target string format (no whitespace, not empty), then capture-pane to confirm the pane exists.', data: 'target: "memory:0.0" → validated' },
+  { name: 'Detect TUI type', fn: 'registry.Detect()', detail: 'Capture the pane content and run it through each profile\'s <code>DetectTUI()</code>. Claude Code is detected by the usage stats line pattern <code>\\d+h:\\d+%\\(</code> or the <code>⏵</code> permission indicator.', data: 'profile: ClaudeCode{}' },
+  { name: 'Check pane state', fn: 'DetectState()', detail: 'Parse the capture output to determine: idle, typing, processing, or approval. If approval → hard error. If processing → poll. If idle/typing → proceed.', data: 'state: idle' },
+  { name: 'Wait for idle', fn: 'waitForReady()', detail: 'If state is processing, poll every 500ms until idle or timeout. If state is approval, refuse immediately. Respects the <code>--timeout</code> flag (default 30s).', data: 'state: idle (ready)' },
+  { name: 'Detect typing', fn: 'DetectTyping()', detail: 'Capture twice, 200ms apart. Compare prompt content from both captures. If content changed → user is typing.', data: 'typing: false' },
+  { name: 'Wait for lull', fn: 'WaitForLull()', detail: 'If typing detected, poll every 200ms until prompt content has been stable for 2 consecutive seconds. Skipped if no typing detected.', data: 'lull: stable for 2s (or skipped)' },
+  { name: 'Save prompt content', fn: 'ParsePromptContent()', detail: 'Extract any existing text from the prompt area (between the separator lines, after the ❯ character). Store it for later restoration.', data: 'saved: "" (empty prompt)' },
+  { name: 'Clear input', fn: 'SendKey("Escape")', detail: 'If there was saved content, send Escape to clear the CC input field. Wait 100ms for the TUI to process. Skipped if prompt was empty.', data: 'input cleared (or skipped)' },
+  { name: 'Inject message', fn: 'SendKeys(msg, literal)', detail: 'Send the formatted message via <code>tmux send-keys -l</code>. The <code>-l</code> flag ensures literal text — no key name interpretation. Warns if >500 chars.', data: 'sent: "[agent-msg:0.0 -> memory:0.0] ..."' },
+  { name: 'Verify in buffer', fn: 'VerifyInBuffer()', detail: 'Capture the pane and check that the message text appears in the prompt area. Retries up to 5 times at 200ms intervals (first check is immediate). Proves injection succeeded before submitting.', data: 'found: true (attempt 1/5)' },
+  { name: 'Submit', fn: 'SendKey("Enter")', detail: 'Press Enter to submit the message to the agent. Wait 200ms for the TUI to process.', data: 'submitted' },
+  { name: 'Verify delivery + restore', fn: 'VerifyDelivered()', detail: 'Confirm message is no longer in the prompt (consumed by TUI). Poll 3 times at 500ms. Then re-type any saved prompt content via <code>send-keys -l</code>.', data: 'delivered: true, restored: false' },
+];
+
+let currentStep = 0;
+
+function buildPipeline() {
+  const container = document.getElementById('pipelineSteps');
+  steps.forEach((step, i) => {
+    if (i > 0) {
+      const arrow = document.createElement('div');
+      arrow.className = 'step-arrow';
+      arrow.innerHTML = '&#8595;';
+      container.appendChild(arrow);
+    }
+    const el = document.createElement('div');
+    el.className = 'pipeline-step' + (i === 0 ? ' active' : '');
+    el.innerHTML = `<div class="step-num">${i + 1}</div><div class="step-name">${step.name}</div><div class="step-fn">${step.fn}</div>`;
+    el.onclick = () => setStep(i);
+    container.appendChild(el);
+
+    const detail = document.createElement('div');
+    detail.className = 'pipeline-detail' + (i === 0 ? ' show' : '');
+    detail.id = 'detail-' + i;
+    detail.innerHTML = `${step.detail}<div class="data-shape">→ ${step.data}</div>`;
+    container.appendChild(detail);
+  });
+}
+
+function setStep(i) {
+  currentStep = Math.max(0, Math.min(steps.length - 1, i));
+  document.querySelectorAll('.pipeline-step').forEach((el, idx) => {
+    el.classList.toggle('active', idx === currentStep);
+  });
+  document.querySelectorAll('.pipeline-detail').forEach((el, idx) => {
+    el.classList.toggle('show', idx === currentStep);
+  });
+  document.getElementById('walkCounter').textContent = `${currentStep + 1} / ${steps.length}`;
+
+  // Scroll the active step into view
+  const activeStep = document.querySelectorAll('.pipeline-step')[currentStep];
+  if (activeStep) activeStep.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function walkStep(dir) { setStep(currentStep + dir); }
+
+// Keyboard navigation
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); walkStep(1); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); walkStep(-1); }
+});
+
+// State machine
+function toggleState(el) {
+  document.querySelectorAll('.state-card').forEach(c => c.classList.remove('active'));
+  el.classList.toggle('active');
+}
+
+// Decisions
+function toggleDecision(el) { el.classList.toggle('open'); }
+
+// Quiz
+function toggleQuiz(el) { el.classList.toggle('open'); }
+
+// Scroll reveal
+const observer = new IntersectionObserver(entries => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) entry.target.classList.add('visible');
+  });
+}, { threshold: 0.1 });
+
+document.querySelectorAll('section').forEach(s => observer.observe(s));
+
+// Init
+buildPipeline();
+</script>
+</body>
+</html>
