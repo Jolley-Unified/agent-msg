@@ -77,43 +77,44 @@ func (c *ClaudeCode) SubmitKeys() []string {
 	return []string{"Enter"}
 }
 
+// findSeparatorIndices returns line indices of all separator lines in the output.
+func findSeparatorIndices(lines []string) []int {
+	var indices []int
+	for i, line := range lines {
+		if separatorPattern.MatchString(strings.TrimSpace(line)) {
+			indices = append(indices, i)
+		}
+	}
+	return indices
+}
+
 // extractPromptArea finds the text between the last two separator lines.
 func extractPromptArea(output string) string {
 	lines := strings.Split(output, "\n")
-	var sepIndices []int
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if separatorPattern.MatchString(trimmed) {
-			sepIndices = append(sepIndices, i)
-		}
-	}
-	if len(sepIndices) < 2 {
+	seps := findSeparatorIndices(lines)
+	if len(seps) < 2 {
 		return ""
 	}
-	top := sepIndices[len(sepIndices)-2]
-	bottom := sepIndices[len(sepIndices)-1]
+	top := seps[len(seps)-2]
+	bottom := seps[len(seps)-1]
 	if bottom-top <= 1 {
 		return ""
 	}
-	between := lines[top+1 : bottom]
-	return strings.Join(between, "\n")
+	return strings.Join(lines[top+1:bottom], "\n")
 }
 
 // extractStatusLine returns the lines below the last separator (usage stats + permissions).
 func extractStatusLine(output string) string {
 	lines := strings.Split(output, "\n")
-	var lastSep int
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if separatorPattern.MatchString(trimmed) {
-			lastSep = i
-		}
-	}
-	if lastSep == 0 || lastSep >= len(lines)-1 {
+	seps := findSeparatorIndices(lines)
+	if len(seps) == 0 {
 		return ""
 	}
-	after := lines[lastSep+1:]
-	return strings.Join(after, "\n")
+	lastSep := seps[len(seps)-1]
+	if lastSep >= len(lines)-1 {
+		return ""
+	}
+	return strings.Join(lines[lastSep+1:], "\n")
 }
 
 // isApprovalState checks if the prompt area contains approval patterns.

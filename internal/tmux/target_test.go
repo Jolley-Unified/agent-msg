@@ -27,8 +27,7 @@ func TestValidateTarget(t *testing.T) {
 
 func TestResolveTarget(t *testing.T) {
 	mock := &MockExecutor{}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	err := ResolveTarget("test:0.0")
 	if err != nil {

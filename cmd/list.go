@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/joshuajolley/agent-msg/internal/messenger"
+	"github.com/joshuajolley/agent-msg/internal/format"
 	"github.com/joshuajolley/agent-msg/internal/profile"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 	"github.com/spf13/cobra"
@@ -47,7 +47,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 		state := detected.DetectState(content)
 		prompt := detected.ParsePromptContent(content)
-		prompt = messenger.Truncate(prompt, 40)
+		prompt = format.Truncate(prompt, 40)
 
 		fmt.Fprintf(os.Stdout, "%-25s %-15s %-12s %s\n", pane.Address, detected.Name(), state, prompt)
 	}

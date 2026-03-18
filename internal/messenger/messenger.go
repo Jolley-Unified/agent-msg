@@ -134,7 +134,7 @@ func (sc *sendContext) captureAndFormat() error {
 	}
 	sc.result.SavedPrompt = sc.prof.ParsePromptContent(capture)
 	if sc.result.SavedPrompt != "" {
-		logVerbose(sc.opts.Verbose, "saved prompt content: %q", Truncate(sc.result.SavedPrompt, 50))
+		logVerbose(sc.opts.Verbose, "saved prompt content: %q", format.Truncate(sc.result.SavedPrompt, 50))
 	}
 
 	source, err := tmux.CurrentPane()
@@ -273,15 +273,3 @@ func logVerbose(verbose bool, fmt_ string, args ...any) {
 	}
 }
 
-// Truncate shortens a string for display, replacing newlines with spaces.
-func Truncate(s string, n int) string {
-	for i, r := range s {
-		if r == '\n' {
-			s = s[:i] + " " + s[i+1:]
-		}
-	}
-	if len(s) > n {
-		return s[:n] + "..."
-	}
-	return s
-}

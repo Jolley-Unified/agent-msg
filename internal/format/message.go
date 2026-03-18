@@ -1,6 +1,9 @@
 package format
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // FormatMessage formats a message with a header indicating source and target.
 // If respond is true, instructions for replying are appended after the body.
@@ -24,4 +27,13 @@ func respondBlock(source string) string {
 		"\n\n(%s has requested a response. Respond with: `agent-msg -t %s <your response>`)",
 		source, source,
 	)
+}
+
+// Truncate shortens a string for display, replacing newlines with spaces.
+func Truncate(s string, n int) string {
+	s = strings.ReplaceAll(s, "\n", " ")
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
 }

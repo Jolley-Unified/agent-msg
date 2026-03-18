@@ -17,10 +17,15 @@ func (m *MockExecutor) Run(args ...string) (string, error) {
 	return m.Response, m.Err
 }
 
+func useMock(t *testing.T, mock *MockExecutor) {
+	t.Helper()
+	DefaultExecutor = mock
+	t.Cleanup(func() { DefaultExecutor = &RealExecutor{} })
+}
+
 func TestCapturePaneContent(t *testing.T) {
 	mock := &MockExecutor{Response: "some output\nmore output"}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	got, err := CapturePaneContent("test:0.0")
 	if err != nil {
@@ -40,8 +45,7 @@ func TestCapturePaneContent(t *testing.T) {
 
 func TestCapturePaneContentError(t *testing.T) {
 	mock := &MockExecutor{Err: fmt.Errorf("pane not found")}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	_, err := CapturePaneContent("bad:0.0")
 	if err == nil {
@@ -51,8 +55,7 @@ func TestCapturePaneContentError(t *testing.T) {
 
 func TestSendKeysLiteral(t *testing.T) {
 	mock := &MockExecutor{}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	err := SendKeys("test:0.0", "hello world", true)
 	if err != nil {
@@ -69,8 +72,7 @@ func TestSendKeysLiteral(t *testing.T) {
 
 func TestSendKeysNonLiteral(t *testing.T) {
 	mock := &MockExecutor{}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	err := SendKeys("test:0.0", "Enter", false)
 	if err != nil {
@@ -84,8 +86,7 @@ func TestSendKeysNonLiteral(t *testing.T) {
 
 func TestSendKey(t *testing.T) {
 	mock := &MockExecutor{}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	err := SendKey("test:0.0", "Escape")
 	if err != nil {
@@ -101,8 +102,7 @@ func TestListPanes(t *testing.T) {
 	mock := &MockExecutor{
 		Response: "sess:0.0\tsess\t0\t0\t120\t40\tclaude\t12345\nsess:0.1\tsess\t0\t1\t120\t40\tzsh\t12346",
 	}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	panes, err := ListPanes()
 	if err != nil {
@@ -121,8 +121,7 @@ func TestListPanes(t *testing.T) {
 
 func TestCurrentPane(t *testing.T) {
 	mock := &MockExecutor{Response: "agent-msg:0.0"}
-	DefaultExecutor = mock
-	defer func() { DefaultExecutor = &RealExecutor{} }()
+	useMock(t, mock)
 
 	pane, err := CurrentPane()
 	if err != nil {
