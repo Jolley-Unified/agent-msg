@@ -1,0 +1,92 @@
+package tmux
+
+import (
+	"fmt"
+	"strings"
+)
+
+// PaneInfo holds metadata about a tmux pane.
+type PaneInfo struct {
+	Address string // session:window.pane
+	Session string
+	Window  string
+	Pane    string
+	Width   int
+	Height  int
+	Command string
+	PID     string
+}
+
+// CapturePaneContent returns the visible text content of a tmux pane.
+func CapturePaneContent(target string) (string, error) {
+	out, err := DefaultExecutor.Run("capture-pane", "-p", "-t", target)
+	if err != nil {
+		return "", fmt.Errorf("capture-pane %s: %w", target, err)
+	}
+	return out, nil
+}
+
+// SendKeys sends text to a tmux pane. If literal is true, uses -l flag
+// to prevent tmux from interpreting key names.
+func SendKeys(target, text string, literal bool) error {
+	args := []string{"send-keys", "-t", target}
+	if literal {
+		args = append(args, "-l")
+	}
+	args = append(args, text)
+	_, err := DefaultExecutor.Run(args...)
+	if err != nil {
+		return fmt.Errorf("send-keys to %s: %w", target, err)
+	}
+	return nil
+}
+
+// SendKey sends a single named key (Enter, Escape, etc.) to a tmux pane.
+func SendKey(target, key string) error {
+	_, err := DefaultExecutor.Run("send-keys", "-t", target, key)
+	if err != nil {
+		return fmt.Errorf("send-key %s to %s: %w", key, target, err)
+	}
+	return nil
+}
+
+// ListPanes returns info about all panes across all tmux sessions.
+func ListPanes() ([]PaneInfo, error) {
+	format := "#{session_name}:#{window_index}.#{pane_index}\t#{session_name}\t#{window_index}\t#{pane_index}\t#{pane_width}\t#{pane_height}\t#{pane_current_command}\t#{pane_pid}"
+	out, err := DefaultExecutor.Run("list-panes", "-a", "-F", format)
+	if err != nil {
+		return nil, fmt.Errorf("list-panes: %w", err)
+	}
+	return parsePaneList(out), nil
+}
+
+func parsePaneList(output string) []PaneInfo {
+	if output == "" {
+		return nil
+	}
+	var panes []PaneInfo
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) < 8 {
+			continue
+		}
+		panes = append(panes, PaneInfo{
+			Address: fields[0],
+			Session: fields[1],
+			Window:  fields[2],
+			Pane:    fields[3],
+			Command: fields[6],
+			PID:     fields[7],
+		})
+	}
+	return panes
+}
+
+// CurrentPane returns the address of the pane where this process is running.
+func CurrentPane() (string, error) {
+	out, err := DefaultExecutor.Run("display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}")
+	if err != nil {
+		return "", fmt.Errorf("current pane: %w", err)
+	}
+	return out, nil
+}
