@@ -12,7 +12,9 @@ type ClaudeCode struct{}
 
 var (
 	// separatorPattern matches the horizontal line separators in CC's TUI.
-	separatorPattern = regexp.MustCompile(`^─{10,}$`)
+	// The pattern allows trailing text after the dashes because CC's autocomplete
+	// ghost text can append to the separator line (e.g., "────── suggestion-text ──").
+	separatorPattern = regexp.MustCompile(`^─{10,}`)
 
 	// usageStatsPattern matches CC's usage stats line (e.g., "5h:13%(4h0m) wk:39%(4h0m) | ctx:6%")
 	usageStatsPattern = regexp.MustCompile(`\d+h:\d+%\(`)
@@ -28,6 +30,12 @@ var (
 
 	// activityPattern matches the running indicator on the status line.
 	activityPattern = regexp.MustCompile(`·.*\(running\)`)
+
+	// hintPattern matches CC UI hints that appear in the prompt area but aren't user input.
+	// These are rendered as grey/dim text visually but have no ANSI color codes in the
+	// terminal buffer, so we match by content. This is inherently brittle — if CC changes
+	// its hint text, this needs updating. But capture-pane can't distinguish hint styling.
+	hintPattern = regexp.MustCompile(`(?i)^(press up to edit|tip:|shift\+tab|try asking|use /|type /)`)
 )
 
 func (c *ClaudeCode) Name() string {
@@ -66,7 +74,7 @@ func (c *ClaudeCode) ParsePromptContent(captureOutput string) string {
 }
 
 func (c *ClaudeCode) ClearInputKeys() []string {
-	return []string{tmux.KeyEscape}
+	return []string{tmux.KeyEscape, tmux.KeyEscape}
 }
 
 func (c *ClaudeCode) SubmitKeys() []string {
@@ -142,7 +150,7 @@ func hasPromptContent(promptArea string) bool {
 }
 
 // parseUserText extracts user-typed text from the prompt area.
-// Strips the ❯ prefix and any leading/trailing whitespace.
+// Strips the ❯ prefix, filters out CC hint text, and trims whitespace.
 func parseUserText(promptArea string) string {
 	if promptArea == "" {
 		return ""
@@ -156,19 +164,22 @@ func parseUserText(promptArea string) string {
 		if !foundPrompt {
 			if promptPattern.MatchString(trimmed) {
 				foundPrompt = true
-				// Strip the ❯ and following space/nbsp
 				after := strings.TrimLeft(trimmed, "❯")
 				after = strings.TrimLeft(after, " \u00a0")
-				if after != "" {
+				if after != "" && !isHintText(after) {
 					userLines = append(userLines, after)
 				}
 			}
 			continue
 		}
-		// Lines after the ❯ line are continuation of user input
 		if trimmed != "" {
 			userLines = append(userLines, trimmed)
 		}
 	}
 	return strings.Join(userLines, "\n")
+}
+
+// isHintText returns true if text matches a known CC UI hint pattern.
+func isHintText(text string) bool {
+	return hintPattern.MatchString(strings.TrimSpace(text))
 }
