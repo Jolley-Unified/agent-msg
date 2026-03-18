@@ -122,13 +122,20 @@ func Send(opts SendOptions) (*SendResult, error) {
 	if err := tmux.SendKeys(opts.Target, fullMessage, true); err != nil {
 		return nil, fmt.Errorf("inject message: %w", err)
 	}
-	time.Sleep(100 * time.Millisecond)
 
-	// Step 9: Verify in buffer
+	// Step 9: Verify in buffer (retry up to 5 times with 200ms intervals)
 	logVerbose(opts.Verbose, "verifying message in buffer")
-	found, err := VerifyInBuffer(captureFunc, opts.Message, prof)
-	if err != nil {
-		return nil, fmt.Errorf("verify buffer: %w", err)
+	var found bool
+	for attempt := 0; attempt < 5; attempt++ {
+		time.Sleep(200 * time.Millisecond)
+		found, err = VerifyInBuffer(captureFunc, opts.Message, prof)
+		if err != nil {
+			return nil, fmt.Errorf("verify buffer: %w", err)
+		}
+		if found {
+			break
+		}
+		logVerbose(opts.Verbose, "message not yet visible (attempt %d/5)", attempt+1)
 	}
 	if !found {
 		return nil, fmt.Errorf("message not found in prompt buffer after injection")
