@@ -11,10 +11,10 @@ import (
 type ClaudeCode struct{}
 
 var (
-	// separatorPattern matches the horizontal line separators in CC's TUI.
-	// The pattern allows trailing text after the dashes because CC's autocomplete
-	// ghost text can append to the separator line (e.g., "────── suggestion-text ──").
-	separatorPattern = regexp.MustCompile(`^─{10,}`)
+	// separatorPattern matches horizontal line separators in CC's TUI.
+	// Very lenient: any line that is predominantly box-drawing dashes.
+	// We anchor on the stats line first, so positional filtering prevents false positives.
+	separatorPattern = regexp.MustCompile(`─{2,}`)
 
 	// usageStatsPattern matches CC's usage stats line (e.g., "5h:13%(4h0m) wk:39%(4h0m) | ctx:6%")
 	usageStatsPattern = regexp.MustCompile(`\d+h:\d+%\(`)
@@ -81,44 +81,66 @@ func (c *ClaudeCode) SubmitKeys() []string {
 	return []string{tmux.KeyEnter}
 }
 
-// findSeparatorIndices returns line indices of all separator lines in the output.
-func findSeparatorIndices(lines []string) []int {
-	var indices []int
-	for i, line := range lines {
-		if separatorPattern.MatchString(strings.TrimSpace(line)) {
-			indices = append(indices, i)
+// findStatsLine returns the index of the usage stats line (the reliable anchor).
+// Pattern: "Xh:Y%(..." which is unique to CC and width-independent.
+func findStatsLine(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if usageStatsPattern.MatchString(lines[i]) {
+			return i
 		}
 	}
-	return indices
+	return -1
 }
 
-// extractPromptArea finds the text between the last two separator lines.
+// isSeparator checks if a line looks like a CC separator (starts with dashes).
+func isSeparator(line string) bool {
+	return separatorPattern.MatchString(strings.TrimSpace(line))
+}
+
+// extractPromptArea finds the prompt text by anchoring on the stats line,
+// then looking for the two separator lines above it.
 func extractPromptArea(output string) string {
 	lines := strings.Split(output, "\n")
-	seps := findSeparatorIndices(lines)
-	if len(seps) < 2 {
+	statsIdx := findStatsLine(lines)
+	if statsIdx < 0 {
 		return ""
 	}
-	top := seps[len(seps)-2]
-	bottom := seps[len(seps)-1]
-	if bottom-top <= 1 {
+
+	// Bottom separator is the nearest separator above the stats line
+	bottomSep := -1
+	for i := statsIdx - 1; i >= 0; i-- {
+		if isSeparator(lines[i]) {
+			bottomSep = i
+			break
+		}
+	}
+	if bottomSep < 1 {
 		return ""
 	}
-	return strings.Join(lines[top+1:bottom], "\n")
+
+	// Top separator is the nearest separator above the bottom one
+	topSep := -1
+	for i := bottomSep - 1; i >= 0; i-- {
+		if isSeparator(lines[i]) {
+			topSep = i
+			break
+		}
+	}
+	if topSep < 0 || bottomSep-topSep <= 1 {
+		return ""
+	}
+
+	return strings.Join(lines[topSep+1:bottomSep], "\n")
 }
 
-// extractStatusLine returns the lines below the last separator (usage stats + permissions).
+// extractStatusLine returns the lines from the stats line downward.
 func extractStatusLine(output string) string {
 	lines := strings.Split(output, "\n")
-	seps := findSeparatorIndices(lines)
-	if len(seps) == 0 {
+	statsIdx := findStatsLine(lines)
+	if statsIdx < 0 {
 		return ""
 	}
-	lastSep := seps[len(seps)-1]
-	if lastSep >= len(lines)-1 {
-		return ""
-	}
-	return strings.Join(lines[lastSep+1:], "\n")
+	return strings.Join(lines[statsIdx:], "\n")
 }
 
 // isApprovalState checks if the prompt area contains approval patterns.
