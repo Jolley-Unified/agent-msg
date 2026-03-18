@@ -1,5 +1,7 @@
 package profile
 
+import "github.com/joshuajolley/agent-msg/internal/tmux"
+
 // Codex is a stub TUI profile for OpenAI Codex CLI.
 // Detection is implemented; state parsing is not yet supported.
 type Codex struct{}
@@ -23,9 +25,9 @@ func (c *Codex) ParsePromptContent(captureOutput string) string {
 }
 
 func (c *Codex) ClearInputKeys() []string {
-	return []string{"Escape"}
+	return []string{tmux.KeyEscape}
 }
 
 func (c *Codex) SubmitKeys() []string {
-	return []string{"Enter"}
+	return []string{tmux.KeyEnter}
 }

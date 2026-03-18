@@ -76,11 +76,12 @@ func Send(opts SendOptions) (*SendResult, error) {
 	return sc.result, nil
 }
 
-// resolveAndDetect validates the target pane and identifies the TUI type.
+// resolveAndDetect validates the target pane exists and identifies the TUI type.
+// capture-pane itself fails if the target doesn't exist, so no separate resolve needed.
 func (sc *sendContext) resolveAndDetect() error {
 	logVerbose(sc.opts.Verbose, "resolving target %s", sc.opts.Target)
-	if err := tmux.ResolveTarget(sc.opts.Target); err != nil {
-		return fmt.Errorf("resolve target: %w", err)
+	if err := tmux.ValidateTarget(sc.opts.Target); err != nil {
+		return err
 	}
 
 	capture, err := tmux.CapturePaneContent(sc.opts.Target)
@@ -207,9 +208,16 @@ func (sc *sendContext) verifyAndSubmit() error {
 	return nil
 }
 
+const (
+	bufferVerifyAttempts  = 5
+	bufferVerifyInterval = 200 * time.Millisecond
+)
+
 func (sc *sendContext) waitForBufferVerification() error {
-	for attempt := 0; attempt < 5; attempt++ {
-		time.Sleep(200 * time.Millisecond)
+	for attempt := 0; attempt < bufferVerifyAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(bufferVerifyInterval)
+		}
 		found, err := VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
 		if err != nil {
 			return fmt.Errorf("verify buffer: %w", err)
@@ -217,7 +225,7 @@ func (sc *sendContext) waitForBufferVerification() error {
 		if found {
 			return nil
 		}
-		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/5)", attempt+1)
+		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, bufferVerifyAttempts)
 	}
 	return fmt.Errorf("message not found in prompt buffer after injection")
 }

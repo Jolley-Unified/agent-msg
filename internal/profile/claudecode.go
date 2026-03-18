@@ -3,6 +3,8 @@ package profile
 import (
 	"regexp"
 	"strings"
+
+	"github.com/joshuajolley/agent-msg/internal/tmux"
 )
 
 // ClaudeCode implements TUIProfile for Claude Code CLI.
@@ -21,14 +23,8 @@ var (
 	// promptPattern matches the CC prompt character.
 	promptPattern = regexp.MustCompile(`^❯`)
 
-	// approvalPatterns match tool/plan approval prompts.
-	approvalPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)allow\s+\w+`),
-		regexp.MustCompile(`\(y\)`),
-		regexp.MustCompile(`\(n\)`),
-		regexp.MustCompile(`(?i)approve`),
-		regexp.MustCompile(`(?i)\byes\b.*\bno\b`),
-	}
+	// approvalPattern matches tool/plan approval prompts.
+	approvalPattern = regexp.MustCompile(`(?i)allow\s+\w+|\(y\)|\(n\)|approve|\byes\b.*\bno\b`)
 
 	// activityPattern matches the running indicator on the status line.
 	activityPattern = regexp.MustCompile(`·.*\(running\)`)
@@ -70,11 +66,11 @@ func (c *ClaudeCode) ParsePromptContent(captureOutput string) string {
 }
 
 func (c *ClaudeCode) ClearInputKeys() []string {
-	return []string{"Escape"}
+	return []string{tmux.KeyEscape}
 }
 
 func (c *ClaudeCode) SubmitKeys() []string {
-	return []string{"Enter"}
+	return []string{tmux.KeyEnter}
 }
 
 // findSeparatorIndices returns line indices of all separator lines in the output.
@@ -126,12 +122,7 @@ func isApprovalState(promptArea string) bool {
 	if promptPattern.MatchString(promptArea) {
 		return false
 	}
-	for _, p := range approvalPatterns {
-		if p.MatchString(promptArea) {
-			return true
-		}
-	}
-	return false
+	return approvalPattern.MatchString(promptArea)
 }
 
 // isProcessingState checks the status line for activity indicators.

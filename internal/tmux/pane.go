@@ -5,14 +5,18 @@ import (
 	"strings"
 )
 
+// Key constants for tmux key names.
+const (
+	KeyEscape = "Escape"
+	KeyEnter  = "Enter"
+)
+
 // PaneInfo holds metadata about a tmux pane.
 type PaneInfo struct {
 	Address string // session:window.pane
 	Session string
 	Window  string
 	Pane    string
-	Width   int
-	Height  int
 	Command string
 	PID     string
 }
