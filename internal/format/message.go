@@ -1,0 +1,27 @@
+package format
+
+import "fmt"
+
+// FormatMessage formats a message with a header indicating source and target.
+// If respond is true, instructions for replying are appended after the body.
+func FormatMessage(source, target, body string, respond bool) string {
+	header := formatHeader(source, target)
+	msg := header + " " + body
+	if respond {
+		msg += respondBlock(source)
+	}
+	return msg
+}
+
+// formatHeader returns the "[source -> target]" prefix.
+func formatHeader(source, target string) string {
+	return fmt.Sprintf("[%s -> %s]", source, target)
+}
+
+// respondBlock returns the respond instructions block for a given source.
+func respondBlock(source string) string {
+	return fmt.Sprintf(
+		"\n\n(%s has requested a response. Respond with: `agent-msg -t %s <your response>`)",
+		source, source,
+	)
+}
