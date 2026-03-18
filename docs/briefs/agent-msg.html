@@ -1021,7 +1021,7 @@ section::before {
         <div class="quiz-expand">&#9660;</div>
       </div>
       <div class="quiz-answer">
-        <code>DetectTyping</code> takes two <code>capture-pane</code> snapshots 200ms apart and compares the prompt content parsed from each. If the content changed, the user is actively typing. <code>WaitForLull</code> then polls every 200ms until the content has been stable for 2 consecutive seconds. This prevents injection mid-keystroke — at 60 WPM (~200ms between characters), a 2-second gap is clearly a pause.
+        <code>DetectTyping</code> takes two <code>capture-pane</code> snapshots 200ms apart, then runs <code>ParsePromptContent</code> on each to extract only the text after ❯ between the separator lines. It compares these parsed results — not the raw captures. This means status line changes, thinking word animations, and streaming output above the prompt area are all ignored. Only actual changes to the user's input text register as typing. <code>WaitForLull</code> then polls every 200ms until the content has been stable for 2 consecutive seconds. This prevents injection mid-keystroke — at 60 WPM (~200ms between characters), a 2-second gap is clearly a pause.
       </div>
     </div>
 
@@ -1053,7 +1053,7 @@ const steps = [
   { name: 'Detect TUI type', fn: 'registry.Detect()', detail: 'Capture the pane content and run it through each profile\'s <code>DetectTUI()</code>. Claude Code is detected by the usage stats line pattern <code>\\d+h:\\d+%\\(</code> or the <code>⏵</code> permission indicator.', data: 'profile: ClaudeCode{}' },
   { name: 'Check pane state', fn: 'DetectState()', detail: 'Parse the capture output to determine: idle, typing, processing, or approval. If approval → hard error. If processing → poll. If idle/typing → proceed.', data: 'state: idle' },
   { name: 'Wait for idle', fn: 'waitForReady()', detail: 'If state is processing, poll every 500ms until idle or timeout. If state is approval, refuse immediately. Respects the <code>--timeout</code> flag (default 30s).', data: 'state: idle (ready)' },
-  { name: 'Detect typing', fn: 'DetectTyping()', detail: 'Capture twice, 200ms apart. Compare prompt content from both captures. If content changed → user is typing.', data: 'typing: false' },
+  { name: 'Detect typing', fn: 'DetectTyping()', detail: 'Capture pane twice, 200ms apart. Parse <em>only the prompt content</em> from each (text after ❯ between the separator lines) via <code>ParsePromptContent</code>. Compare the two parsed results. If the parsed prompt text changed → user is typing. Status line changes, thinking animations, and content above the separators are excluded by the parser.', data: 'typing: false' },
   { name: 'Wait for lull', fn: 'WaitForLull()', detail: 'If typing detected, poll every 200ms until prompt content has been stable for 2 consecutive seconds. Skipped if no typing detected.', data: 'lull: stable for 2s (or skipped)' },
   { name: 'Save prompt content', fn: 'ParsePromptContent()', detail: 'Extract any existing text from the prompt area (between the separator lines, after the ❯ character). Store it for later restoration.', data: 'saved: "" (empty prompt)' },
   { name: 'Clear input', fn: 'SendKey("Escape")', detail: 'If there was saved content, send Escape to clear the CC input field. Wait 100ms for the TUI to process. Skipped if prompt was empty.', data: 'input cleared (or skipped)' },
