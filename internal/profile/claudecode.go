@@ -1,0 +1,182 @@
+package profile
+
+import (
+	"regexp"
+	"strings"
+)
+
+// ClaudeCode implements TUIProfile for Claude Code CLI.
+type ClaudeCode struct{}
+
+var (
+	// separatorPattern matches the horizontal line separators in CC's TUI.
+	separatorPattern = regexp.MustCompile(`^─{10,}$`)
+
+	// usageStatsPattern matches CC's usage stats line (e.g., "5h:13%(4h0m) wk:39%(4h0m) | ctx:6%")
+	usageStatsPattern = regexp.MustCompile(`\d+h:\d+%\(`)
+
+	// permissionPattern matches CC's permission mode indicator.
+	permissionPattern = regexp.MustCompile(`⏵`)
+
+	// promptPattern matches the CC prompt character.
+	promptPattern = regexp.MustCompile(`^❯`)
+
+	// approvalPatterns match tool/plan approval prompts.
+	approvalPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)allow\s+\w+`),
+		regexp.MustCompile(`\(y\)`),
+		regexp.MustCompile(`\(n\)`),
+		regexp.MustCompile(`(?i)approve`),
+		regexp.MustCompile(`(?i)\byes\b.*\bno\b`),
+	}
+
+	// activityPattern matches the running indicator on the status line.
+	activityPattern = regexp.MustCompile(`·.*\(running\)`)
+)
+
+func (c *ClaudeCode) Name() string {
+	return "claude-code"
+}
+
+// DetectTUI checks for CC-specific patterns: usage stats line or permission indicators.
+func (c *ClaudeCode) DetectTUI(captureOutput string) bool {
+	return usageStatsPattern.MatchString(captureOutput) || permissionPattern.MatchString(captureOutput)
+}
+
+// DetectState parses capture-pane output to determine the CC TUI state.
+func (c *ClaudeCode) DetectState(captureOutput string) State {
+	promptArea := extractPromptArea(captureOutput)
+	statusLine := extractStatusLine(captureOutput)
+
+	if isApprovalState(promptArea) {
+		return StateApproval
+	}
+	if isProcessingState(statusLine) {
+		return StateProcessing
+	}
+	if hasPromptContent(promptArea) {
+		return StateTyping
+	}
+	if hasPromptIndicator(promptArea) {
+		return StateIdle
+	}
+	return StateUnknown
+}
+
+// ParsePromptContent extracts user text from between the separator lines.
+func (c *ClaudeCode) ParsePromptContent(captureOutput string) string {
+	promptArea := extractPromptArea(captureOutput)
+	return parseUserText(promptArea)
+}
+
+func (c *ClaudeCode) ClearInputKeys() []string {
+	return []string{"Escape"}
+}
+
+func (c *ClaudeCode) SubmitKeys() []string {
+	return []string{"Enter"}
+}
+
+// extractPromptArea finds the text between the last two separator lines.
+func extractPromptArea(output string) string {
+	lines := strings.Split(output, "\n")
+	var sepIndices []int
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if separatorPattern.MatchString(trimmed) {
+			sepIndices = append(sepIndices, i)
+		}
+	}
+	if len(sepIndices) < 2 {
+		return ""
+	}
+	top := sepIndices[len(sepIndices)-2]
+	bottom := sepIndices[len(sepIndices)-1]
+	if bottom-top <= 1 {
+		return ""
+	}
+	between := lines[top+1 : bottom]
+	return strings.Join(between, "\n")
+}
+
+// extractStatusLine returns the lines below the last separator (usage stats + permissions).
+func extractStatusLine(output string) string {
+	lines := strings.Split(output, "\n")
+	var lastSep int
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if separatorPattern.MatchString(trimmed) {
+			lastSep = i
+		}
+	}
+	if lastSep == 0 || lastSep >= len(lines)-1 {
+		return ""
+	}
+	after := lines[lastSep+1:]
+	return strings.Join(after, "\n")
+}
+
+// isApprovalState checks if the prompt area contains approval patterns.
+func isApprovalState(promptArea string) bool {
+	if promptArea == "" {
+		return false
+	}
+	// If prompt indicator is present, it's not an approval state
+	if promptPattern.MatchString(promptArea) {
+		return false
+	}
+	for _, p := range approvalPatterns {
+		if p.MatchString(promptArea) {
+			return true
+		}
+	}
+	return false
+}
+
+// isProcessingState checks the status line for activity indicators.
+func isProcessingState(statusLine string) bool {
+	return activityPattern.MatchString(statusLine)
+}
+
+// hasPromptIndicator checks if the prompt area contains the ❯ character.
+func hasPromptIndicator(promptArea string) bool {
+	return promptPattern.MatchString(strings.TrimSpace(promptArea))
+}
+
+// hasPromptContent checks if there's user text after the ❯ prompt.
+func hasPromptContent(promptArea string) bool {
+	text := parseUserText(promptArea)
+	return text != ""
+}
+
+// parseUserText extracts user-typed text from the prompt area.
+// Strips the ❯ prefix and any leading/trailing whitespace.
+func parseUserText(promptArea string) string {
+	if promptArea == "" {
+		return ""
+	}
+	lines := strings.Split(promptArea, "\n")
+	var userLines []string
+	foundPrompt := false
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !foundPrompt {
+			if promptPattern.MatchString(trimmed) {
+				foundPrompt = true
+				// Strip the ❯ and following space/nbsp
+				after := strings.TrimLeft(trimmed, "❯")
+				after = strings.TrimLeft(after, " \u00a0")
+				if after != "" {
+					userLines = append(userLines, after)
+				}
+			}
+			continue
+		}
+		// Lines after the ❯ line are continuation of user input
+		if trimmed != "" {
+			userLines = append(userLines, trimmed)
+		}
+	}
+	return strings.Join(userLines, "\n")
+}
