@@ -14,13 +14,22 @@ type CaptureFunc func() (string, error)
 
 // VerifyInBuffer checks that expectedText is present in the TUI's prompt area.
 // Call this after typing but before submitting to confirm the text arrived.
+// Uses normalized whitespace comparison since terminal line wrapping introduces
+// line breaks that differ from the original text.
 func VerifyInBuffer(capture CaptureFunc, expectedText string, p profile.TUIProfile) (bool, error) {
 	content, err := capture()
 	if err != nil {
 		return false, fmt.Errorf("verify in buffer: %w", err)
 	}
-	promptContent := p.ParsePromptContent(content)
-	return strings.Contains(promptContent, expectedText), nil
+	promptContent := normalizeWhitespace(p.ParsePromptContent(content))
+	expected := normalizeWhitespace(expectedText)
+	return strings.Contains(promptContent, expected), nil
+}
+
+// normalizeWhitespace collapses all runs of whitespace (including newlines) into single spaces.
+func normalizeWhitespace(s string) string {
+	fields := strings.Fields(s)
+	return strings.Join(fields, " ")
 }
 
 // VerifyDelivered polls the pane to confirm the injected message has been
@@ -40,8 +49,9 @@ func VerifyDelivered(capture CaptureFunc, messageText string, p profile.TUIProfi
 		if err != nil {
 			return false, fmt.Errorf("verify delivered (attempt %d): %w", i+1, err)
 		}
-		promptContent := p.ParsePromptContent(content)
-		if !strings.Contains(promptContent, messageText) {
+		promptContent := normalizeWhitespace(p.ParsePromptContent(content))
+		normalized := normalizeWhitespace(messageText)
+		if !strings.Contains(promptContent, normalized) {
 			return true, nil
 		}
 	}
