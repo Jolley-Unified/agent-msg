@@ -586,8 +586,28 @@ Video of the feature working from a user's perspective. Terminal demo via VHS.
 
 ## ADR (completed post-implementation)
 
-[To be filled after implementation]
+### Decision: Buffer verification needs retry logic
+- **Context:** Initial implementation used a single capture-pane check 100ms after injection. Live testing showed the TUI hadn't rendered the text yet — verification failed even though injection succeeded.
+- **Options considered:** (1) Longer single delay (simple but wastes time on fast renders), (2) Retry loop with backoff (handles variable render times), (3) No verification (faster but loses the safety check)
+- **Chosen:** Retry loop — 5 attempts with 200ms intervals, check immediately on first attempt
+- **Why:** Gives the TUI up to 1 second to render while still failing fast on actual injection failures. The first check is immediate (no sleep) to optimize the happy path.
+
+### Decision: Remove TOCTOU ResolveTarget
+- **Context:** The spec had a separate `ResolveTarget` step before `CapturePaneContent`. The efficiency review flagged this as a TOCTOU pattern — the pane could disappear between the two calls.
+- **Options considered:** (1) Keep both calls (belt and suspenders), (2) Remove resolve, let capture-pane fail naturally
+- **Chosen:** Remove resolve, keep only ValidateTarget for format checking. capture-pane produces a clear error if the target doesn't exist.
+- **Why:** One fewer subprocess fork per send. Same error clarity. No TOCTOU window.
+
+### Decision: sendContext struct for pipeline decomposition
+- **Context:** The code quality review flagged `Send()` at 139 lines. The spec's coding principles required 5-15 line functions.
+- **Options considered:** (1) Free functions with many parameters, (2) Method receiver on a context struct, (3) Channel-based pipeline
+- **Chosen:** sendContext struct with methods. Each pipeline step is a method that reads/writes shared state.
+- **Why:** Clean decomposition without parameter sprawl. Each method is 5-15 lines. The struct holds the natural shared state (target, profile, capture function, result).
 
 ## Retro (completed post-implementation)
 
-[To be filled after implementation]
+- **Went well:** Parallel agent execution was effective — launched 3-4 agents simultaneously for independent tasks (format, typing, verify, list). All produced working code that compiled together on first integration. The spec's dependency graph made parallelism safe.
+- **Went well:** The capture-pane exploration during Task 1 (capturing live CC panes) gave us exact patterns that directly became test fixtures. Real data beats guessing.
+- **Didn't go well:** The sonnet agent for message formatting was slower than expected (52s) while the opus agents ran in ~80s with much more complex tasks. Budget was available for opus throughout — should have used opus from the start.
+- **Didn't go well:** The initial buffer verification (100ms single check) failed on live testing. The spec didn't anticipate TUI render latency. This should have been caught by specifying a retry requirement in the AC, not discovered during integration.
+- **Process change:** When specifying verification/polling ACs, always include retry behavior and timing expectations. "Verify X appears" should specify "within Y ms with Z retries" to prevent implementation ambiguity.
