@@ -20,6 +20,7 @@ and verifies delivery.`,
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "enable verbose output")
 
 	rootCmd.AddCommand(newListCmd())
+	rootCmd.AddCommand(newSendCmd())
 
 	return rootCmd
 }
