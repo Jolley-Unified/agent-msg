@@ -19,8 +19,14 @@ and verifies delivery.`,
 
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "enable verbose output")
 
+	sendCmd := newSendCmd()
+	rootCmd.AddCommand(sendCmd)
 	rootCmd.AddCommand(newListCmd())
-	rootCmd.AddCommand(newSendCmd())
+
+	// Make send the default: if no subcommand is given, run send.
+	rootCmd.RunE = sendCmd.RunE
+	rootCmd.Flags().AddFlagSet(sendCmd.Flags())
+	rootCmd.Args = sendCmd.Args
 
 	return rootCmd
 }

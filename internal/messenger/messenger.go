@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/format"
@@ -31,146 +30,209 @@ type SendResult struct {
 	RestoredPrompt bool
 }
 
+// sendContext holds shared state across the send pipeline steps.
+type sendContext struct {
+	opts        SendOptions
+	ctx         context.Context
+	prof        profile.TUIProfile
+	captureFunc CaptureFunc
+	result      *SendResult
+}
+
 // Send orchestrates the full message delivery flow.
 func Send(opts SendOptions) (*SendResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
 	defer cancel()
 
-	result := &SendResult{}
-
-	// Step 1: Resolve target
-	logVerbose(opts.Verbose, "resolving target %s", opts.Target)
-	if err := tmux.ResolveTarget(opts.Target); err != nil {
-		return nil, fmt.Errorf("resolve target: %w", err)
+	sc := &sendContext{
+		opts:   opts,
+		ctx:    ctx,
+		result: &SendResult{},
 	}
 
-	// Step 2: Detect TUI type
-	capture, err := tmux.CapturePaneContent(opts.Target)
-	if err != nil {
-		return nil, fmt.Errorf("capture pane: %w", err)
-	}
-	reg := profile.NewRegistry()
-	prof := reg.Detect(capture)
-	if prof == nil {
-		return nil, fmt.Errorf("target %s: unknown TUI type (not Claude Code, Codex, etc.)", opts.Target)
-	}
-	result.ProfileName = prof.Name()
-	logVerbose(opts.Verbose, "detected TUI: %s", prof.Name())
-
-	// Step 3: Check state + wait for idle
-	state, err := waitForReady(ctx, opts, prof)
-	if err != nil {
+	if err := sc.resolveAndDetect(); err != nil {
 		return nil, err
 	}
-	result.TargetState = state
-
-	// Step 4: Detect typing + wait for lull
-	captureFunc := func() (string, error) {
-		return tmux.CapturePaneContent(opts.Target)
+	if err := sc.waitUntilReady(); err != nil {
+		return nil, err
 	}
-	typing, err := DetectTyping(captureFunc, prof)
+	if err := sc.handleTypingLull(); err != nil {
+		return nil, err
+	}
+	if err := sc.captureAndFormat(); err != nil {
+		return nil, err
+	}
+	if opts.DryRun {
+		return sc.result, nil
+	}
+	if err := sc.injectAndVerify(); err != nil {
+		return nil, err
+	}
+	if err := sc.restorePrompt(); err != nil {
+		return nil, err
+	}
+
+	logVerbose(opts.Verbose, "message delivered successfully")
+	return sc.result, nil
+}
+
+// resolveAndDetect validates the target pane and identifies the TUI type.
+func (sc *sendContext) resolveAndDetect() error {
+	logVerbose(sc.opts.Verbose, "resolving target %s", sc.opts.Target)
+	if err := tmux.ResolveTarget(sc.opts.Target); err != nil {
+		return fmt.Errorf("resolve target: %w", err)
+	}
+
+	capture, err := tmux.CapturePaneContent(sc.opts.Target)
 	if err != nil {
-		return nil, fmt.Errorf("detect typing: %w", err)
+		return fmt.Errorf("capture pane: %w", err)
+	}
+	prof := profile.NewRegistry().Detect(capture)
+	if prof == nil {
+		return fmt.Errorf("target %s: unknown TUI type (not Claude Code, Codex, etc.)", sc.opts.Target)
+	}
+
+	sc.prof = prof
+	sc.captureFunc = func() (string, error) {
+		return tmux.CapturePaneContent(sc.opts.Target)
+	}
+	sc.result.ProfileName = prof.Name()
+	logVerbose(sc.opts.Verbose, "detected TUI: %s", prof.Name())
+	return nil
+}
+
+// waitUntilReady polls until the pane is idle or typing (not processing/approval).
+func (sc *sendContext) waitUntilReady() error {
+	state, err := waitForReady(sc.ctx, sc.opts, sc.prof)
+	if err != nil {
+		return err
+	}
+	sc.result.TargetState = state
+	return nil
+}
+
+// handleTypingLull detects active typing and waits for a pause.
+func (sc *sendContext) handleTypingLull() error {
+	typing, err := DetectTyping(sc.captureFunc, sc.prof)
+	if err != nil {
+		return fmt.Errorf("detect typing: %w", err)
 	}
 	if typing {
-		logVerbose(opts.Verbose, "typing detected, waiting for lull")
-		if err := WaitForLull(ctx, captureFunc, prof, 2*time.Second); err != nil {
-			return nil, fmt.Errorf("wait for lull: %w", err)
+		logVerbose(sc.opts.Verbose, "typing detected, waiting for lull")
+		if err := WaitForLull(sc.ctx, sc.captureFunc, sc.prof, 2*time.Second); err != nil {
+			return fmt.Errorf("wait for lull: %w", err)
 		}
 	}
+	return nil
+}
 
-	// Step 5: Capture prompt content
-	capture, err = tmux.CapturePaneContent(opts.Target)
+// captureAndFormat saves existing prompt content and builds the message.
+func (sc *sendContext) captureAndFormat() error {
+	capture, err := tmux.CapturePaneContent(sc.opts.Target)
 	if err != nil {
-		return nil, fmt.Errorf("capture prompt: %w", err)
+		return fmt.Errorf("capture prompt: %w", err)
 	}
-	savedPrompt := prof.ParsePromptContent(capture)
-	result.SavedPrompt = savedPrompt
-	if savedPrompt != "" {
-		logVerbose(opts.Verbose, "saved prompt content: %q", truncate(savedPrompt, 50))
+	sc.result.SavedPrompt = sc.prof.ParsePromptContent(capture)
+	if sc.result.SavedPrompt != "" {
+		logVerbose(sc.opts.Verbose, "saved prompt content: %q", Truncate(sc.result.SavedPrompt, 50))
 	}
 
-	// Step 6: Format message
 	source, err := tmux.CurrentPane()
 	if err != nil {
 		source = "unknown"
 	}
-	fullMessage := format.FormatMessage(source, opts.Target, opts.Message, opts.Respond)
-	result.MessageSent = fullMessage
+	sc.result.MessageSent = format.FormatMessage(source, sc.opts.Target, sc.opts.Message, sc.opts.Respond)
+	return nil
+}
 
-	// Dry run: report plan and exit
-	if opts.DryRun {
-		return result, nil
+// injectAndVerify clears input, types the message, verifies, submits, and verifies delivery.
+func (sc *sendContext) injectAndVerify() error {
+	if err := sc.clearInput(); err != nil {
+		return err
 	}
+	if err := sc.typeMessage(); err != nil {
+		return err
+	}
+	if err := sc.verifyAndSubmit(); err != nil {
+		return err
+	}
+	return nil
+}
 
-	// Step 7: Clear input
-	if savedPrompt != "" {
-		logVerbose(opts.Verbose, "clearing input")
-		for _, key := range prof.ClearInputKeys() {
-			if err := tmux.SendKey(opts.Target, key); err != nil {
-				return nil, fmt.Errorf("clear input: %w", err)
-			}
+func (sc *sendContext) clearInput() error {
+	if sc.result.SavedPrompt == "" {
+		return nil
+	}
+	logVerbose(sc.opts.Verbose, "clearing input")
+	for _, key := range sc.prof.ClearInputKeys() {
+		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
+			return fmt.Errorf("clear input: %w", err)
 		}
-		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	return nil
+}
+
+func (sc *sendContext) typeMessage() error {
+	msg := sc.result.MessageSent
+	logVerbose(sc.opts.Verbose, "injecting message (%d chars)", len(msg))
+	if len(msg) > 500 {
+		log.Printf("warning: message exceeds 500 chars (%d), may be truncated by tmux", len(msg))
+	}
+	return tmux.SendKeys(sc.opts.Target, msg, true)
+}
+
+func (sc *sendContext) verifyAndSubmit() error {
+	logVerbose(sc.opts.Verbose, "verifying message in buffer")
+	if err := sc.waitForBufferVerification(); err != nil {
+		return err
 	}
 
-	// Step 8: Inject message
-	logVerbose(opts.Verbose, "injecting message (%d chars)", len(fullMessage))
-	if len(fullMessage) > 500 {
-		log.Printf("warning: message exceeds 500 chars (%d), may be truncated by tmux", len(fullMessage))
-	}
-	if err := tmux.SendKeys(opts.Target, fullMessage, true); err != nil {
-		return nil, fmt.Errorf("inject message: %w", err)
-	}
-
-	// Step 9: Verify in buffer (retry up to 5 times with 200ms intervals)
-	logVerbose(opts.Verbose, "verifying message in buffer")
-	var found bool
-	for attempt := 0; attempt < 5; attempt++ {
-		time.Sleep(200 * time.Millisecond)
-		found, err = VerifyInBuffer(captureFunc, opts.Message, prof)
-		if err != nil {
-			return nil, fmt.Errorf("verify buffer: %w", err)
-		}
-		if found {
-			break
-		}
-		logVerbose(opts.Verbose, "message not yet visible (attempt %d/5)", attempt+1)
-	}
-	if !found {
-		return nil, fmt.Errorf("message not found in prompt buffer after injection")
-	}
-
-	// Step 10: Submit
-	logVerbose(opts.Verbose, "submitting")
-	for _, key := range prof.SubmitKeys() {
-		if err := tmux.SendKey(opts.Target, key); err != nil {
-			return nil, fmt.Errorf("submit: %w", err)
+	logVerbose(sc.opts.Verbose, "submitting")
+	for _, key := range sc.prof.SubmitKeys() {
+		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
+			return fmt.Errorf("submit: %w", err)
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
 
-	// Step 11: Verify delivery
-	logVerbose(opts.Verbose, "verifying delivery")
-	delivered, err := VerifyDelivered(captureFunc, fullMessage, prof)
+	logVerbose(sc.opts.Verbose, "verifying delivery")
+	delivered, err := VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	if err != nil {
-		return nil, fmt.Errorf("verify delivery: %w", err)
+		return fmt.Errorf("verify delivery: %w", err)
 	}
 	if !delivered {
-		return nil, fmt.Errorf("message may not have been delivered (still in prompt buffer)")
+		return fmt.Errorf("message may not have been delivered (still in prompt buffer)")
 	}
+	return nil
+}
 
-	// Step 12: Restore saved prompt
-	if savedPrompt != "" {
-		logVerbose(opts.Verbose, "restoring saved prompt content")
-		if err := tmux.SendKeys(opts.Target, savedPrompt, true); err != nil {
-			return nil, fmt.Errorf("restore prompt: %w", err)
+func (sc *sendContext) waitForBufferVerification() error {
+	for attempt := 0; attempt < 5; attempt++ {
+		time.Sleep(200 * time.Millisecond)
+		found, err := VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
+		if err != nil {
+			return fmt.Errorf("verify buffer: %w", err)
 		}
-		result.RestoredPrompt = true
+		if found {
+			return nil
+		}
+		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/5)", attempt+1)
 	}
+	return fmt.Errorf("message not found in prompt buffer after injection")
+}
 
-	logVerbose(opts.Verbose, "message delivered successfully")
-	return result, nil
+// restorePrompt re-types the saved prompt content if any was captured.
+func (sc *sendContext) restorePrompt() error {
+	if sc.result.SavedPrompt == "" {
+		return nil
+	}
+	logVerbose(sc.opts.Verbose, "restoring saved prompt content")
+	if err := tmux.SendKeys(sc.opts.Target, sc.result.SavedPrompt, true); err != nil {
+		return fmt.Errorf("restore prompt: %w", err)
+	}
+	sc.result.RestoredPrompt = true
+	return nil
 }
 
 // waitForReady polls until the pane is in idle or typing state.
@@ -205,14 +267,19 @@ func waitForReady(ctx context.Context, opts SendOptions, prof profile.TUIProfile
 	}
 }
 
-func logVerbose(verbose bool, format string, args ...any) {
+func logVerbose(verbose bool, fmt_ string, args ...any) {
 	if verbose {
-		log.Printf("[agent-msg] "+format, args...)
+		log.Printf("[agent-msg] "+fmt_, args...)
 	}
 }
 
-func truncate(s string, n int) string {
-	s = strings.ReplaceAll(s, "\n", " ")
+// Truncate shortens a string for display, replacing newlines with spaces.
+func Truncate(s string, n int) string {
+	for i, r := range s {
+		if r == '\n' {
+			s = s[:i] + " " + s[i+1:]
+		}
+	}
 	if len(s) > n {
 		return s[:n] + "..."
 	}
