@@ -2,6 +2,8 @@ package tmux
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 )
 
@@ -102,11 +104,41 @@ func PasteToPane(target, text string) error {
 	return nil
 }
 
+// paneAddressFormat is the session:window.pane form used as a target everywhere.
+const paneAddressFormat = "#{session_name}:#{window_index}.#{pane_index}"
+
 // CurrentPane returns the address of the pane where this process is running.
+//
+// Resolution goes through $TMUX_PANE, which tmux exports into every pane's environment
+// and which names this pane specifically. Asking tmux without a target instead resolves
+// via the attached client, which answers with whatever pane the user is looking at —
+// a different pane whenever the caller is running unattended.
 func CurrentPane() (string, error) {
-	out, err := DefaultExecutor.Run("display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}")
+	if paneID := os.Getenv("TMUX_PANE"); paneID != "" {
+		out, err := DefaultExecutor.Run("display-message", "-t", paneID, "-p", paneAddressFormat)
+		if err == nil {
+			return out, nil
+		}
+	}
+	out, err := DefaultExecutor.Run("display-message", "-p", paneAddressFormat)
 	if err != nil {
 		return "", fmt.Errorf("current pane: %w", err)
 	}
 	return out, nil
+}
+
+// PanePID returns the pid of the process tmux launched in a pane.
+//
+// This is the join key into Claude Code's session registry: when claude is the pane's
+// own process, this is claude's pid exactly.
+func PanePID(target string) (int, error) {
+	out, err := DefaultExecutor.Run("display-message", "-t", target, "-p", "#{pane_pid}")
+	if err != nil {
+		return 0, fmt.Errorf("pane pid for %s: %w", target, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("pane pid for %s: unexpected value %q", target, out)
+	}
+	return pid, nil
 }

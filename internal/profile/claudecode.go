@@ -26,36 +26,69 @@ var (
 	promptPattern = regexp.MustCompile(`^❯`)
 
 	// approvalPattern matches tool/plan approval prompts.
-	approvalPattern = regexp.MustCompile(`(?i)allow\s+\w+|\(y\)|\(n\)|approve|\byes\b.*\bno\b`)
+	approvalPattern = regexp.MustCompile(`(?i)allow\s+\w+|\(y\)|\(n\)|approve|\byes\b.*\bno\b|do you want to proceed`)
 
-	// activityPattern matches the running indicator on the status line.
-	activityPattern = regexp.MustCompile(`·.*\(running\)`)
+	// modalPattern matches the footer hints Claude Code renders under any dialog that
+	// owns the keyboard — approval prompts, question pickers, the rewind menu.
+	//
+	// Matching the footer rather than each dialog's body is deliberate: the set of
+	// dialogs changes release to release, but they all end in a key-hint line. This is
+	// the generic "something modal is up" signal, and it is the only signal available
+	// for dialogs the session registry reports as idle (rewind is one).
+	modalPattern = regexp.MustCompile(`(?i)(esc to cancel|enter to (select|confirm|continue)|to navigate|tab to (switch|amend)|esc to keep)`)
+
+	// activityPattern matches Claude Code's working indicator, e.g.
+	// "✽ Gesticulating… (31s · ↓ 813 tokens)" or "· Compacting conversation… (45s)".
+	//
+	// The elapsed-time parenthetical is what makes this specific: a finished turn
+	// re-renders without it ("✻ Worked for 4s"), so a completed turn left in the
+	// scrollback cannot be mistaken for a running one.
+	activityPattern = regexp.MustCompile(`…\s*\(\d+s`)
+
+	// interruptPattern matches the interrupt hint shown while a turn is in flight.
+	interruptPattern = regexp.MustCompile(`(?i)esc to interrupt`)
 
 	// hintPattern matches CC UI hints that appear in the prompt area but aren't user input.
 	// These are rendered as grey/dim text visually but have no ANSI color codes in the
 	// terminal buffer, so we match by content. This is inherently brittle — if CC changes
 	// its hint text, this needs updating. But capture-pane can't distinguish hint styling.
-	hintPattern = regexp.MustCompile(`(?i)^(press up to edit|tip:|shift\+tab|try asking|use /|type /)`)
+	// "<no suggestion>" is the autocomplete overlay's placeholder. It sits where user
+	// text would be, so without filtering it gets captured as the saved prompt and then
+	// typed back into the pane during restore.
+	hintPattern = regexp.MustCompile(`(?i)^(press up to edit|tip:|shift\+tab|try asking|use /|type /|<no suggestion>)`)
 )
 
 func (c *ClaudeCode) Name() string {
 	return "claude-code"
 }
 
-// DetectTUI checks for CC-specific patterns: usage stats line or permission indicators.
+// DetectTUI checks for CC-specific patterns.
+//
+// The stats line and the permission indicator both live on the status line, which any
+// modal dialog replaces wholesale — so recognising a dialog's own chrome matters as much
+// as recognising the resting UI. Without it, a session sitting on a question picker reads
+// as "not Claude Code at all", and the caller never reaches the guard that would have
+// refused to inject into it.
 func (c *ClaudeCode) DetectTUI(captureOutput string) bool {
-	return usageStatsPattern.MatchString(captureOutput) || permissionPattern.MatchString(captureOutput)
+	return usageStatsPattern.MatchString(captureOutput) ||
+		permissionPattern.MatchString(captureOutput) ||
+		modalPattern.MatchString(captureOutput)
 }
 
 // DetectState parses capture-pane output to determine the CC TUI state.
+//
+// Order matters: the states that must never receive input are tested first, so an
+// ambiguous capture degrades toward refusing to inject rather than toward injecting.
 func (c *ClaudeCode) DetectState(captureOutput string) State {
 	promptArea := extractPromptArea(captureOutput)
-	statusLine := extractStatusLine(captureOutput)
 
-	if isApprovalState(promptArea) {
+	if isApprovalState(promptArea) || isApprovalState(captureOutput) {
 		return StateApproval
 	}
-	if isProcessingState(statusLine) {
+	if isModalState(captureOutput) {
+		return StateModal
+	}
+	if isProcessingState(captureOutput) {
 		return StateProcessing
 	}
 	if hasPromptContent(promptArea) {
@@ -73,8 +106,14 @@ func (c *ClaudeCode) ParsePromptContent(captureOutput string) string {
 	return parseUserText(promptArea)
 }
 
+// ClearInputKeys returns the keys that empty Claude Code's prompt buffer.
+//
+// Exactly one Escape. A second one would land on a now-empty prompt, and Escape on an
+// empty prompt opens the rewind menu — leaving the target wedged in a modal with the
+// message lost. Callers must also skip this entirely when the prompt is already empty,
+// for the same reason.
 func (c *ClaudeCode) ClearInputKeys() []string {
-	return []string{tmux.KeyEscape, tmux.KeyEscape}
+	return []string{tmux.KeyEscape}
 }
 
 func (c *ClaudeCode) SubmitKeys() []string {
@@ -133,16 +172,6 @@ func extractPromptArea(output string) string {
 	return strings.Join(lines[topSep+1:bottomSep], "\n")
 }
 
-// extractStatusLine returns the lines from the stats line downward.
-func extractStatusLine(output string) string {
-	lines := strings.Split(output, "\n")
-	statsIdx := findStatsLine(lines)
-	if statsIdx < 0 {
-		return ""
-	}
-	return strings.Join(lines[statsIdx:], "\n")
-}
-
 // isApprovalState checks if the prompt area contains approval patterns.
 func isApprovalState(promptArea string) bool {
 	if promptArea == "" {
@@ -155,9 +184,25 @@ func isApprovalState(promptArea string) bool {
 	return approvalPattern.MatchString(promptArea)
 }
 
-// isProcessingState checks the status line for activity indicators.
-func isProcessingState(statusLine string) bool {
-	return activityPattern.MatchString(statusLine)
+// isModalState reports whether a dialog owns the keyboard.
+//
+// A dialog replaces the prompt area, so the reliable tell is its key-hint footer with no
+// prompt indicator anywhere. Requiring the prompt to be absent keeps ordinary conversation
+// text that happens to quote a hint from tripping this.
+func isModalState(captureOutput string) bool {
+	if !modalPattern.MatchString(captureOutput) {
+		return false
+	}
+	return extractPromptArea(captureOutput) == ""
+}
+
+// isProcessingState checks for activity indicators.
+//
+// Scans the whole capture rather than the status line: Claude Code renders its working
+// indicator above the prompt separator, outside the status-line region entirely.
+func isProcessingState(captureOutput string) bool {
+	return activityPattern.MatchString(captureOutput) ||
+		interruptPattern.MatchString(captureOutput)
 }
 
 // hasPromptIndicator checks if the prompt area contains the ❯ character.
