@@ -86,6 +86,22 @@ func parsePaneList(output string) []PaneInfo {
 	return panes
 }
 
+// PasteToPane injects text into a pane via tmux's paste buffer.
+// Uses a named buffer ("agent-msg") to avoid clobbering the user's clipboard.
+// The buffer is deleted after pasting (-d flag).
+// This triggers the TUI's paste detection (e.g., Claude Code shows "[Pasted text #N]").
+func PasteToPane(target, text string) error {
+	_, err := DefaultExecutor.Run("set-buffer", "-b", "agent-msg", "--", text)
+	if err != nil {
+		return fmt.Errorf("set-buffer: %w", err)
+	}
+	_, err = DefaultExecutor.Run("paste-buffer", "-b", "agent-msg", "-t", target, "-d")
+	if err != nil {
+		return fmt.Errorf("paste-buffer to %s: %w", target, err)
+	}
+	return nil
+}
+
 // CurrentPane returns the address of the pane where this process is running.
 func CurrentPane() (string, error) {
 	out, err := DefaultExecutor.Run("display-message", "-p", "#{session_name}:#{window_index}.#{pane_index}")

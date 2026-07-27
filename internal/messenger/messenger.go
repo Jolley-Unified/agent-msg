@@ -37,6 +37,7 @@ type sendContext struct {
 	prof        profile.TUIProfile
 	captureFunc CaptureFunc
 	result      *SendResult
+	usedPaste   bool // true when message was injected via paste-buffer
 }
 
 // Send orchestrates the full message delivery flow.
@@ -174,11 +175,15 @@ func (sc *sendContext) clearInput() error {
 	return nil
 }
 
+const pasteThreshold = 500
+
 func (sc *sendContext) typeMessage() error {
 	msg := sc.result.MessageSent
 	logVerbose(sc.opts.Verbose, "injecting message (%d chars)", len(msg))
-	if len(msg) > 500 {
-		log.Printf("warning: message exceeds 500 chars (%d), may be truncated by tmux", len(msg))
+	if len(msg) > pasteThreshold {
+		logVerbose(sc.opts.Verbose, "using paste buffer (message exceeds %d chars)", pasteThreshold)
+		sc.usedPaste = true
+		return tmux.PasteToPane(sc.opts.Target, msg)
 	}
 	return tmux.SendKeys(sc.opts.Target, msg, true)
 }
@@ -198,7 +203,13 @@ func (sc *sendContext) verifyAndSubmit() error {
 	time.Sleep(200 * time.Millisecond)
 
 	logVerbose(sc.opts.Verbose, "verifying delivery")
-	delivered, err := VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
+	var delivered bool
+	var err error
+	if sc.usedPaste {
+		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.prof)
+	} else {
+		delivered, err = VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
+	}
 	if err != nil {
 		return fmt.Errorf("verify delivery: %w", err)
 	}
@@ -210,22 +221,37 @@ func (sc *sendContext) verifyAndSubmit() error {
 
 const (
 	bufferVerifyAttempts  = 5
-	bufferVerifyInterval = 200 * time.Millisecond
+	bufferVerifyInterval  = 200 * time.Millisecond
+	pasteVerifyAttempts   = 15
+	pasteVerifyInterval   = 300 * time.Millisecond
 )
 
 func (sc *sendContext) waitForBufferVerification() error {
-	for attempt := 0; attempt < bufferVerifyAttempts; attempt++ {
+	attempts := bufferVerifyAttempts
+	interval := bufferVerifyInterval
+	if sc.usedPaste {
+		attempts = pasteVerifyAttempts
+		interval = pasteVerifyInterval
+	}
+
+	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			time.Sleep(bufferVerifyInterval)
+			time.Sleep(interval)
 		}
-		found, err := VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
+		var found bool
+		var err error
+		if sc.usedPaste {
+			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.prof)
+		} else {
+			found, err = VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
+		}
 		if err != nil {
 			return fmt.Errorf("verify buffer: %w", err)
 		}
 		if found {
 			return nil
 		}
-		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, bufferVerifyAttempts)
+		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, attempts)
 	}
 	return fmt.Errorf("message not found in prompt buffer after injection")
 }

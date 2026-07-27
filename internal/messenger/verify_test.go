@@ -116,3 +116,83 @@ func TestVerifyDelivered_ErrorOnCaptureFail(t *testing.T) {
 		t.Error("expected error when capture fails")
 	}
 }
+
+// --- VerifyPasteInBuffer ---
+
+func TestVerifyPasteInBuffer_TrueWhenPasteBlockPresent(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("[Pasted text #1]"), nil
+	}
+
+	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true when paste block is in prompt")
+	}
+}
+
+func TestVerifyPasteInBuffer_FalseWhenNoPasteBlock(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("regular text"), nil
+	}
+
+	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ok {
+		t.Error("expected false when no paste block in prompt")
+	}
+}
+
+func TestVerifyPasteInBuffer_MatchesHigherNumbers(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("[Pasted text #42]"), nil
+	}
+
+	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true for [Pasted text #42]")
+	}
+}
+
+// --- VerifyPasteDelivered ---
+
+func TestVerifyPasteDelivered_TrueWhenPasteBlockDisappears(t *testing.T) {
+	var calls atomic.Int32
+
+	capture := func() (string, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			return paneWithPrompt("[Pasted text #1]"), nil
+		}
+		return paneWithPrompt(""), nil
+	}
+
+	ok, err := VerifyPasteDelivered(capture, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true when paste block disappears")
+	}
+}
+
+func TestVerifyPasteDelivered_FalseWhenPasteBlockPersists(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("[Pasted text #1]"), nil
+	}
+
+	ok, err := VerifyPasteDelivered(capture, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ok {
+		t.Error("expected false when paste block persists")
+	}
+}
