@@ -12,8 +12,14 @@ import (
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 )
 
-// readyPollInterval is how often the target's state is re-checked while waiting.
-const readyPollInterval = 500 * time.Millisecond
+const (
+	// readyPollInterval is how often the target's state is re-checked while waiting.
+	readyPollInterval = 500 * time.Millisecond
+
+	// clearSettleDelay gives the TUI time to repaint after the clear keystroke, so the
+	// verification capture reflects the cleared state rather than the previous frame.
+	clearSettleDelay = 150 * time.Millisecond
+)
 
 // SendOptions configures a message send operation.
 type SendOptions struct {
@@ -77,6 +83,16 @@ func Send(opts SendOptions) (*SendResult, error) {
 	if err := sc.resolveAndDetect(); err != nil {
 		return nil, err
 	}
+
+	// Taken before the readiness wait, not after: two senders that both wait for the
+	// same pane become ready at the same instant, and whichever of them checks first
+	// has no advantage unless the lock also covers the injection that follows.
+	lock, err := acquireTargetLock(opts.Target, ctx.Done())
+	if err != nil {
+		return nil, err
+	}
+	defer lock.release()
+
 	if err := sc.waitUntilReady(); err != nil {
 		return nil, err
 	}
@@ -278,6 +294,11 @@ func (sc *sendContext) captureAndFormat() error {
 }
 
 // injectAndVerify clears input, types the message, verifies, submits, and verifies delivery.
+//
+// Anything that fails after the message has been typed leaves it sitting in the target's
+// prompt, where it is worse than a failed send: the next thing the user types is appended
+// to a message they never wrote, and the next send saves the whole mess as "their" prompt
+// content. So a failure past that point takes the buffer back to empty on its way out.
 func (sc *sendContext) injectAndVerify() error {
 	if err := sc.clearInput(); err != nil {
 		return err
@@ -286,11 +307,37 @@ func (sc *sendContext) injectAndVerify() error {
 		return err
 	}
 	if err := sc.verifyAndSubmit(); err != nil {
+		sc.abandonInjection()
 		return err
 	}
 	return nil
 }
 
+// abandonInjection clears a message that was typed but never submitted. Best effort by
+// nature — it is already running on the failure path — so problems are logged, not raised.
+func (sc *sendContext) abandonInjection() {
+	logVerbose(sc.opts.Verbose, "send failed after injection, clearing the stranded message")
+	for _, key := range sc.prof.ClearInputKeys() {
+		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
+			logVerbose(sc.opts.Verbose, "could not clear stranded message: %v", err)
+			return
+		}
+	}
+	sc.result.SavedPrompt = "" // nothing to restore on top of a buffer we just abandoned
+}
+
+// clearInput empties the prompt so the message can be typed into a clean buffer, and
+// decides whether the text it displaced is worth putting back.
+//
+// Not everything rendered in the prompt area is in the prompt buffer. Claude Code draws a
+// suggested next message there when the buffer is empty, and a capture cannot tell that
+// apart from something the user typed — same position, same styling. Restoring it would
+// type Claude's own suggestion into the user's input box, where it compounds: the next
+// send saves it again, now as real text.
+//
+// Clearing settles it empirically. Whatever survives an Escape was never in the buffer,
+// so anything short of a demonstrably emptied prompt means there is nothing safe to
+// restore.
 func (sc *sendContext) clearInput() error {
 	if sc.result.SavedPrompt == "" {
 		return nil
@@ -301,7 +348,18 @@ func (sc *sendContext) clearInput() error {
 			return fmt.Errorf("clear input: %w", err)
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(clearSettleDelay)
+
+	capture, err := sc.captureFunc()
+	if err != nil {
+		return fmt.Errorf("verify cleared: %w", err)
+	}
+	if remaining := sc.prof.ParsePromptContent(capture); remaining != "" {
+		logVerbose(sc.opts.Verbose,
+			"prompt still shows %q after clearing — treating it as rendered text, not input; will not restore",
+			format.Truncate(remaining, 50))
+		sc.result.SavedPrompt = ""
+	}
 	return nil
 }
 
@@ -336,7 +394,7 @@ func (sc *sendContext) verifyAndSubmit() error {
 	var delivered bool
 	var err error
 	if sc.usedPaste {
-		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.prof)
+		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	} else {
 		delivered, err = VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	}
@@ -371,7 +429,7 @@ func (sc *sendContext) waitForBufferVerification() error {
 		var found bool
 		var err error
 		if sc.usedPaste {
-			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.prof)
+			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.result.MessageSent, sc.prof)
 		} else {
 			found, err = VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
 		}

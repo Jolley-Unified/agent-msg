@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# self-compact — compact the calling agent's own context.
+#
+# Takes no arguments on purpose. An agent reaching for this is usually low on context and
+# should not have to work out its own pane address, or think about agent-msg at all.
+#
+# The work is deferred rather than done here. A slash command only registers when it is
+# submitted at an idle prompt, and the caller is by definition mid-turn — it is the thing
+# running this script. So the injection is detached and left to agent-msg's normal
+# wait-for-idle, which fires it the moment the current turn ends.
+set -uo pipefail
+
+AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
+if [[ -z "$AGENT_MSG" ]]; then
+    echo "self-compact: agent-msg not found on PATH" >&2
+    exit 1
+fi
+
+if [[ -z "${TMUX_PANE:-}" ]]; then
+    echo "self-compact: not running inside a tmux pane (TMUX_PANE unset)" >&2
+    exit 1
+fi
+
+# --raw is what makes this work at all: agent-msg's routing header would push the slash
+# off the start of the line, and Claude Code only intercepts a line that begins with "/".
+# Anything else arrives as ordinary message text and does nothing.
+#
+# nohup rather than setsid: setsid is a Linux utility and simply does not exist on macOS,
+# where its absence is silent if stderr is discarded — the send never runs and the caller
+# is told everything is fine.
+#
+# The timeout is generous because it is measuring the caller's own remaining turn, which
+# can legitimately run for many minutes.
+nohup "$AGENT_MSG" send --self --raw --timeout "${SELF_COMPACT_TIMEOUT:-900}" "/compact" \
+    >/dev/null 2>&1 &
+disown 2>/dev/null || true
+
+echo "compaction queued — /compact will be submitted once this turn ends"

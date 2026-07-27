@@ -124,7 +124,7 @@ func TestVerifyPasteInBuffer_TrueWhenPasteBlockPresent(t *testing.T) {
 		return paneWithPrompt("[Pasted text #1]"), nil
 	}
 
-	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestVerifyPasteInBuffer_FalseWhenNoPasteBlock(t *testing.T) {
 		return paneWithPrompt("regular text"), nil
 	}
 
-	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestVerifyPasteInBuffer_MatchesHigherNumbers(t *testing.T) {
 		return paneWithPrompt("[Pasted text #42]"), nil
 	}
 
-	ok, err := VerifyPasteInBuffer(capture, fakeClaude)
+	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -161,7 +161,58 @@ func TestVerifyPasteInBuffer_MatchesHigherNumbers(t *testing.T) {
 	}
 }
 
+// TestVerifyPasteInBuffer_TrueWhenRenderedInline covers the case that stranded a message
+// in a live pane: Claude Code expanded the paste instead of collapsing it to a chip, the
+// chip-only check reported failure, and the send aborted with the text already typed.
+func TestVerifyPasteInBuffer_TrueWhenRenderedInline(t *testing.T) {
+	const msg = "a long handoff instruction that Claude Code chose to render in full"
+	capture := func() (string, error) {
+		return paneWithPrompt(msg), nil
+	}
+
+	ok, err := VerifyPasteInBuffer(capture, msg, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true when the pasted text is rendered inline rather than as a chip")
+	}
+}
+
+// TestVerifyPasteInBuffer_TolerantOfWrapping pins that terminal line wrapping does not
+// read as a failed paste — the pane breaks lines wherever it likes.
+func TestVerifyPasteInBuffer_TolerantOfWrapping(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("a long handoff\n  instruction that\n  wrapped"), nil
+	}
+
+	ok, err := VerifyPasteInBuffer(capture, "a long handoff instruction that wrapped", fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true despite the pane wrapping the pasted text across lines")
+	}
+}
+
 // --- VerifyPasteDelivered ---
+
+// TestVerifyPasteDelivered_FalseWhenInlineTextRemains is the delivery-side counterpart:
+// an expanded paste still sitting in the prompt means Enter never took.
+func TestVerifyPasteDelivered_FalseWhenInlineTextRemains(t *testing.T) {
+	const msg = "an instruction that never got submitted"
+	capture := func() (string, error) {
+		return paneWithPrompt(msg), nil
+	}
+
+	ok, err := VerifyPasteDelivered(capture, msg, fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ok {
+		t.Error("expected false while the pasted text is still sitting in the prompt")
+	}
+}
 
 func TestVerifyPasteDelivered_TrueWhenPasteBlockDisappears(t *testing.T) {
 	var calls atomic.Int32
@@ -174,7 +225,7 @@ func TestVerifyPasteDelivered_TrueWhenPasteBlockDisappears(t *testing.T) {
 		return paneWithPrompt(""), nil
 	}
 
-	ok, err := VerifyPasteDelivered(capture, fakeClaude)
+	ok, err := VerifyPasteDelivered(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -188,7 +239,7 @@ func TestVerifyPasteDelivered_FalseWhenPasteBlockPersists(t *testing.T) {
 		return paneWithPrompt("[Pasted text #1]"), nil
 	}
 
-	ok, err := VerifyPasteDelivered(capture, fakeClaude)
+	ok, err := VerifyPasteDelivered(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

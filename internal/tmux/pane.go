@@ -127,6 +127,24 @@ func CurrentPane() (string, error) {
 	return out, nil
 }
 
+// PaneForPID returns the address of the pane running a given process.
+//
+// The reverse of PanePID, for callers that know a Claude Code pid — from the session
+// registry, or from being its child — but not where it is displayed.
+func PaneForPID(pid int) (string, error) {
+	panes, err := ListPanes()
+	if err != nil {
+		return "", err
+	}
+	want := strconv.Itoa(pid)
+	for _, pane := range panes {
+		if pane.PID == want {
+			return pane.Address, nil
+		}
+	}
+	return "", fmt.Errorf("no tmux pane is running pid %d", pid)
+}
+
 // PanePID returns the pid of the process tmux launched in a pane.
 //
 // This is the join key into Claude Code's session registry: when claude is the pane's

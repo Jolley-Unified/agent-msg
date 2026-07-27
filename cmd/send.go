@@ -18,6 +18,7 @@ func newSendCmd() *cobra.Command {
 		force   bool
 		self    bool
 		raw     bool
+		pid     int
 		timeout int
 	)
 
@@ -36,18 +37,8 @@ as the answer.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			msg := strings.Join(args, " ")
 
-			if self {
-				if target != "" {
-					return fmt.Errorf("--self and --target are mutually exclusive")
-				}
-				own, err := tmux.CurrentPane()
-				if err != nil {
-					return fmt.Errorf("--self: %w", err)
-				}
-				target = own
-			}
-			if target == "" {
-				return fmt.Errorf("a target is required: pass --target or --self")
+			if err := resolveTarget(&target, self, pid); err != nil {
+				return err
 			}
 
 			opts := messenger.SendOptions{
@@ -81,6 +72,7 @@ as the answer.`,
 
 	cmd.Flags().StringVarP(&target, "target", "t", "", "target tmux pane (e.g., session:0.0)")
 	cmd.Flags().BoolVar(&self, "self", false, "target this pane (the caller's own session)")
+	cmd.Flags().IntVar(&pid, "pid", 0, "target the pane running this process id")
 	cmd.Flags().BoolVarP(&respond, "respond", "r", false, "append response instructions")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show plan without injecting")
 	cmd.Flags().BoolVar(&force, "force", false, "inject without waiting for a busy target")
@@ -88,6 +80,41 @@ as the answer.`,
 	cmd.Flags().IntVar(&timeout, "timeout", 30, "max wait time in seconds")
 
 	return cmd
+}
+
+// resolveTarget settles which pane to write to from the three ways of naming one.
+//
+// --self exists for callers that are the target: an agent messaging itself, or a hook
+// running as a child of the session it belongs to. --pid covers callers that hold a
+// Claude Code pid — from the session registry — but don't know where it is displayed.
+func resolveTarget(target *string, self bool, pid int) error {
+	given := 0
+	for _, set := range []bool{*target != "", self, pid != 0} {
+		if set {
+			given++
+		}
+	}
+	if given > 1 {
+		return fmt.Errorf("--target, --self and --pid are mutually exclusive")
+	}
+
+	switch {
+	case self:
+		own, err := tmux.CurrentPane()
+		if err != nil {
+			return fmt.Errorf("--self: %w", err)
+		}
+		*target = own
+	case pid != 0:
+		pane, err := tmux.PaneForPID(pid)
+		if err != nil {
+			return fmt.Errorf("--pid: %w", err)
+		}
+		*target = pane
+	case *target == "":
+		return fmt.Errorf("a target is required: pass --target, --self, or --pid")
+	}
+	return nil
 }
 
 func printDryRun(result *messenger.SendResult, opts messenger.SendOptions) {
