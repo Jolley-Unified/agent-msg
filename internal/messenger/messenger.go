@@ -8,7 +8,17 @@ import (
 
 	"github.com/joshuajolley/agent-msg/internal/format"
 	"github.com/joshuajolley/agent-msg/internal/profile"
+	"github.com/joshuajolley/agent-msg/internal/session"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
+)
+
+const (
+	// readyPollInterval is how often the target's state is re-checked while waiting.
+	readyPollInterval = 500 * time.Millisecond
+
+	// clearSettleDelay gives the TUI time to repaint after the clear keystroke, so the
+	// verification capture reflects the cleared state rather than the previous frame.
+	clearSettleDelay = 150 * time.Millisecond
 )
 
 // SendOptions configures a message send operation.
@@ -19,15 +29,31 @@ type SendOptions struct {
 	DryRun  bool
 	Timeout time.Duration
 	Verbose bool
+
+	// Force skips waiting for a busy target and injects immediately. It does not
+	// override the refusals — a dialog or approval prompt is still declined, because
+	// injecting there answers a question meant for a human.
+	Force bool
+
+	// Raw sends the message body with no routing header. Required for slash commands:
+	// Claude Code only intercepts a line that begins with "/", so a prefixed "/compact"
+	// arrives as ordinary text and does nothing.
+	Raw bool
+
+	// SessionDir overrides the Claude Code session registry location. Empty means the
+	// real one; tests point it at a fixture directory.
+	SessionDir string
 }
 
 // SendResult contains the outcome of a send operation.
 type SendResult struct {
 	TargetState    profile.State
+	SessionStatus  string // as reported by the session registry, "" when unknown
 	ProfileName    string
 	SavedPrompt    string
 	MessageSent    string
 	RestoredPrompt bool
+	WaitedFor      time.Duration
 }
 
 // sendContext holds shared state across the send pipeline steps.
@@ -38,6 +64,8 @@ type sendContext struct {
 	captureFunc CaptureFunc
 	result      *SendResult
 	usedPaste   bool // true when message was injected via paste-buffer
+	sessions    *session.Store
+	panePID     int // 0 when the pane's pid could not be resolved
 }
 
 // Send orchestrates the full message delivery flow.
@@ -46,14 +74,25 @@ func Send(opts SendOptions) (*SendResult, error) {
 	defer cancel()
 
 	sc := &sendContext{
-		opts:   opts,
-		ctx:    ctx,
-		result: &SendResult{},
+		opts:     opts,
+		ctx:      ctx,
+		result:   &SendResult{},
+		sessions: session.NewStore(opts.SessionDir),
 	}
 
 	if err := sc.resolveAndDetect(); err != nil {
 		return nil, err
 	}
+
+	// Taken before the readiness wait, not after: two senders that both wait for the
+	// same pane become ready at the same instant, and whichever of them checks first
+	// has no advantage unless the lock also covers the injection that follows.
+	lock, err := acquireTargetLock(opts.Target, ctx.Done())
+	if err != nil {
+		return nil, err
+	}
+	defer lock.release()
+
 	if err := sc.waitUntilReady(); err != nil {
 		return nil, err
 	}
@@ -100,17 +139,120 @@ func (sc *sendContext) resolveAndDetect() error {
 	}
 	sc.result.ProfileName = prof.Name()
 	logVerbose(sc.opts.Verbose, "detected TUI: %s", prof.Name())
+
+	// The pane's pid is the join key into the session registry. Failure is not fatal:
+	// non-Claude TUIs have no registry entry at all, and readiness falls back to the
+	// screen scrape.
+	if pid, err := tmux.PanePID(sc.opts.Target); err == nil {
+		sc.panePID = pid
+		logVerbose(sc.opts.Verbose, "pane pid: %d", pid)
+	} else {
+		logVerbose(sc.opts.Verbose, "could not resolve pane pid: %v", err)
+	}
 	return nil
 }
 
-// waitUntilReady polls until the pane is idle or typing (not processing/approval).
-func (sc *sendContext) waitUntilReady() error {
-	state, err := waitForReady(sc.ctx, sc.opts, sc.prof)
-	if err != nil {
-		return err
+// lookupSession returns the registry entry for the target pane, or nil when there isn't
+// one to be had. A nil session means "unknown", never "idle".
+func (sc *sendContext) lookupSession() *session.Session {
+	if sc.panePID == 0 {
+		return nil
 	}
+	sess, err := sc.sessions.ForProcess(sc.panePID)
+	if err != nil {
+		logVerbose(sc.opts.Verbose, "no session registry entry for pid %d: %v", sc.panePID, err)
+		return nil
+	}
+	return sess
+}
+
+// waitUntilReady polls until the pane will accept an injected message.
+func (sc *sendContext) waitUntilReady() error {
+	started := time.Now()
+	state, status, err := sc.waitForReady()
+	sc.result.WaitedFor = time.Since(started)
 	sc.result.TargetState = state
-	return nil
+	sc.result.SessionStatus = status
+	return err
+}
+
+// waitForReady polls until the target will accept input, or the context expires.
+//
+// Two signals, and both must agree, because each is blind where the other sees:
+//
+//   - The session registry knows a turn is in flight even when the TUI renders nothing
+//     to say so — a busy session frequently looks exactly like a resting one.
+//   - The scrape sees modal dialogs the registry reports as idle; the rewind menu is one,
+//     and injecting into it picks a menu entry.
+//
+// Refusals are terminal, not something to wait out: a dialog needs a human, and polling
+// until timeout would just delay the same error. Only a busy target is worth waiting for.
+func (sc *sendContext) waitForReady() (profile.State, string, error) {
+	ticker := time.NewTicker(readyPollInterval)
+	defer ticker.Stop()
+
+	for {
+		capture, err := tmux.CapturePaneContent(sc.opts.Target)
+		if err != nil {
+			return profile.StateUnknown, "", fmt.Errorf("capture pane: %w", err)
+		}
+		state := sc.prof.DetectState(capture)
+		sess := sc.lookupSession()
+
+		status := ""
+		if sess != nil {
+			status = sess.Describe()
+		}
+
+		switch state {
+		case profile.StateApproval:
+			return state, status, fmt.Errorf(
+				"target %s is showing an approval prompt; refusing to inject "+
+					"(the message would be read as the approve/deny answer)", sc.opts.Target)
+		case profile.StateModal:
+			return state, status, fmt.Errorf(
+				"target %s has a dialog open; refusing to inject "+
+					"(the message would be read as the answer)", sc.opts.Target)
+		}
+
+		if sess != nil {
+			if sess.Blocked() {
+				return state, status, fmt.Errorf(
+					"target %s is waiting on input (%s); refusing to inject "+
+						"(the message would be read as the answer)", sc.opts.Target, sess.WaitingFor)
+			}
+			if sess.Ready() && state.AcceptsInput() {
+				return state, status, nil
+			}
+			if sc.opts.Force && state.AcceptsInput() {
+				logVerbose(sc.opts.Verbose, "target is %s, sending anyway (--force)", sess.Describe())
+				return state, status, nil
+			}
+			logVerbose(sc.opts.Verbose, "target is %s, waiting...", sess.Describe())
+		} else {
+			// No registry entry: a non-Claude TUI, or a session that has not written one
+			// yet. The scrape is all there is, so require it to look unambiguously ready.
+			if state.AcceptsInput() {
+				return state, status, nil
+			}
+			logVerbose(sc.opts.Verbose, "pane is %s, waiting...", state)
+		}
+
+		select {
+		case <-sc.ctx.Done():
+			return state, status, fmt.Errorf(
+				"timed out waiting for %s to become idle (pane: %s, session: %s)",
+				sc.opts.Target, state, describeOrUnknown(status))
+		case <-ticker.C:
+		}
+	}
+}
+
+func describeOrUnknown(status string) string {
+	if status == "" {
+		return "unknown"
+	}
+	return status
 }
 
 // handleTypingLull detects active typing and waits for a pause.
@@ -139,6 +281,10 @@ func (sc *sendContext) captureAndFormat() error {
 		logVerbose(sc.opts.Verbose, "saved prompt content: %q", format.Truncate(sc.result.SavedPrompt, 50))
 	}
 
+	if sc.opts.Raw {
+		sc.result.MessageSent = sc.opts.Message
+		return nil
+	}
 	source, err := tmux.CurrentPane()
 	if err != nil {
 		source = "unknown"
@@ -148,6 +294,11 @@ func (sc *sendContext) captureAndFormat() error {
 }
 
 // injectAndVerify clears input, types the message, verifies, submits, and verifies delivery.
+//
+// Anything that fails after the message has been typed leaves it sitting in the target's
+// prompt, where it is worse than a failed send: the next thing the user types is appended
+// to a message they never wrote, and the next send saves the whole mess as "their" prompt
+// content. So a failure past that point takes the buffer back to empty on its way out.
 func (sc *sendContext) injectAndVerify() error {
 	if err := sc.clearInput(); err != nil {
 		return err
@@ -156,11 +307,37 @@ func (sc *sendContext) injectAndVerify() error {
 		return err
 	}
 	if err := sc.verifyAndSubmit(); err != nil {
+		sc.abandonInjection()
 		return err
 	}
 	return nil
 }
 
+// abandonInjection clears a message that was typed but never submitted. Best effort by
+// nature — it is already running on the failure path — so problems are logged, not raised.
+func (sc *sendContext) abandonInjection() {
+	logVerbose(sc.opts.Verbose, "send failed after injection, clearing the stranded message")
+	for _, key := range sc.prof.ClearInputKeys() {
+		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
+			logVerbose(sc.opts.Verbose, "could not clear stranded message: %v", err)
+			return
+		}
+	}
+	sc.result.SavedPrompt = "" // nothing to restore on top of a buffer we just abandoned
+}
+
+// clearInput empties the prompt so the message can be typed into a clean buffer, and
+// decides whether the text it displaced is worth putting back.
+//
+// Not everything rendered in the prompt area is in the prompt buffer. Claude Code draws a
+// suggested next message there when the buffer is empty, and a capture cannot tell that
+// apart from something the user typed — same position, same styling. Restoring it would
+// type Claude's own suggestion into the user's input box, where it compounds: the next
+// send saves it again, now as real text.
+//
+// Clearing settles it empirically. Whatever survives an Escape was never in the buffer,
+// so anything short of a demonstrably emptied prompt means there is nothing safe to
+// restore.
 func (sc *sendContext) clearInput() error {
 	if sc.result.SavedPrompt == "" {
 		return nil
@@ -171,7 +348,18 @@ func (sc *sendContext) clearInput() error {
 			return fmt.Errorf("clear input: %w", err)
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(clearSettleDelay)
+
+	capture, err := sc.captureFunc()
+	if err != nil {
+		return fmt.Errorf("verify cleared: %w", err)
+	}
+	if remaining := sc.prof.ParsePromptContent(capture); remaining != "" {
+		logVerbose(sc.opts.Verbose,
+			"prompt still shows %q after clearing — treating it as rendered text, not input; will not restore",
+			format.Truncate(remaining, 50))
+		sc.result.SavedPrompt = ""
+	}
 	return nil
 }
 
@@ -206,7 +394,7 @@ func (sc *sendContext) verifyAndSubmit() error {
 	var delivered bool
 	var err error
 	if sc.usedPaste {
-		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.prof)
+		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	} else {
 		delivered, err = VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	}
@@ -241,7 +429,7 @@ func (sc *sendContext) waitForBufferVerification() error {
 		var found bool
 		var err error
 		if sc.usedPaste {
-			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.prof)
+			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.result.MessageSent, sc.prof)
 		} else {
 			found, err = VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
 		}
@@ -267,38 +455,6 @@ func (sc *sendContext) restorePrompt() error {
 	}
 	sc.result.RestoredPrompt = true
 	return nil
-}
-
-// waitForReady polls until the pane is in idle or typing state.
-func waitForReady(ctx context.Context, opts SendOptions, prof profile.TUIProfile) (profile.State, error) {
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		capture, err := tmux.CapturePaneContent(opts.Target)
-		if err != nil {
-			return profile.StateUnknown, fmt.Errorf("capture pane: %w", err)
-		}
-		state := prof.DetectState(capture)
-
-		switch state {
-		case profile.StateApproval:
-			return state, fmt.Errorf("target pane is in approval state, refusing to inject (would accidentally approve/deny)")
-		case profile.StateIdle, profile.StateTyping:
-			return state, nil
-		case profile.StateProcessing:
-			logVerbose(opts.Verbose, "pane is processing, waiting...")
-		default:
-			logVerbose(opts.Verbose, "unknown state, waiting...")
-		}
-
-		select {
-		case <-ctx.Done():
-			return state, fmt.Errorf("timed out waiting for idle state (last state: %s)", state)
-		case <-ticker.C:
-			continue
-		}
-	}
 }
 
 func logVerbose(verbose bool, fmt_ string, args ...any) {

@@ -33,7 +33,28 @@ agent-msg send -t memory:0.0 -v "debug this"
 
 # Custom timeout (default 30s)
 agent-msg send -t memory:0.0 --timeout 60 "long operation"
+
+# Target this pane — for an agent messaging itself, or a hook messaging its own session
+agent-msg send --self "note to self"
+
+# Target by Claude Code pid, e.g. one read out of ~/.claude/sessions
+agent-msg send --pid 73611 "hello"
+
+# Skip waiting for a busy target (dialogs are still refused)
+agent-msg send -t memory:0.0 --force "this is urgent"
+
+# Send with no routing header — required for slash commands
+agent-msg send -t memory:0.0 --raw "/compact"
 ```
+
+Sends to one pane are serialized: a second sender waits rather than interleaving with
+the first, since injecting is a read-modify-write on a shared prompt buffer.
+
+### Slash commands need `--raw`
+
+Claude Code only intercepts a line that *begins* with `/`. The normal routing header
+(`[source -> target] `) pushes the slash off the start of the line, so the command arrives
+as ordinary message text and does nothing. `--raw` drops the header.
 
 ### List panes
 
@@ -99,6 +120,55 @@ type TUIProfile interface {
 
 Register it in `internal/profile/registry.go`.
 
+## How a target's state is decided
+
+Two sources, and both have to agree before anything is injected.
+
+**The session registry** (`~/.claude/sessions/<pid>.json`) is what Claude Code publishes
+about itself: `busy`, `idle`, or `waiting` with a `waitingFor` reason. It is authoritative
+for whether a turn is in flight, and it has to be — a busy session frequently renders
+exactly like a resting one, with no spinner and an empty prompt.
+
+**The pane scrape** (`tmux capture-pane`) covers what the registry does not: modal dialogs,
+the contents of the prompt buffer, and confirmation that a message was consumed. The rewind
+menu is the case that makes this non-optional — the registry reports it as `idle`, and
+injecting there picks a menu entry.
+
+Panes are joined to sessions on `#{pane_pid}`, which is Claude Code's own pid when it is the
+pane's process, walking down to child processes when it was started from a shell. Liveness
+comes from the process table rather than file timestamps, matching how Claude Code reaps its
+own stale entries. **A missing registry entry means unknown, never idle** — a session sitting
+in a startup dialog has not written one yet.
+
+## Automatic context handoff
+
+An optional loop that lets a long-running session keep working past a full context window:
+it notices the threshold, writes down what it knows, compacts, and resumes from its own note.
+
+| Piece | Role |
+|---|---|
+| `statusline.sh` addition | Publishes context % to `~/.claude/.ctx/<pid>.json`. Claude Code pushes that number to the status line and nowhere else. |
+| `hooks/ctx-guard.sh` (Stop) | Past the threshold, asks the agent to write a handoff and run `self-compact`. |
+| `bin/self-compact` | Argless. Defers a `--raw` `/compact` until the current turn ends. |
+| `hooks/post-compact-resume.sh` (PostCompact) | Hands the handoff back and restarts the work. `Stop` does not fire after a compaction, and a compacted session sits idle rather than resuming. |
+
+Configuration, via the environment of the `claude` process:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AGENT_MSG_CTX_THRESHOLD` | `33` | Context % that triggers a handoff. Set low to exercise the loop. |
+| `AGENT_MSG_CTX_COOLDOWN` | `300` | Seconds before the same session can trigger again. |
+| `AGENT_MSG_CTX_MAX_FIRES` | `3` | Give up after this many triggers that did not free space. |
+| `AGENT_MSG_CTX_DISABLE` | `0` | `1` turns the loop off. |
+
+Two things to know before turning it on:
+
+- **Hook settings are read once, at session start.** Editing `settings.json` in a running
+  session has no effect — the old command keeps firing. Rolling this out means restarting sessions.
+- **The resumed agent needs to be able to read its handoff without a prompt**, so run
+  sessions that use this with `--dangerously-skip-permissions` (`clauded`). Otherwise the
+  resume stalls on a permission dialog and waits for a human, which defeats the point.
+
 ## Testing
 
 ```bash
@@ -107,4 +177,11 @@ go test ./... -v
 
 # Full test suite (unit + integration)
 ./scripts/test.sh
+
+# Drive a real Claude Code session end to end — costs tokens
+./scripts/live-harness.sh [rounds]
 ```
+
+The live harness is where the interesting failures show up. `setsid` missing on macOS, a
+paste rendered inline instead of collapsed to a chip, two senders interleaving into one
+prompt — all three passed the unit suite and all three broke real sends.

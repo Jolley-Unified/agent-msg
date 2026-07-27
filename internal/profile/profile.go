@@ -9,6 +9,7 @@ const (
 	StateTyping           // user has text in prompt
 	StateProcessing       // agent is generating output
 	StateApproval         // waiting for tool/plan approval
+	StateModal            // a dialog owns the keyboard (rewind, picker, question)
 )
 
 func (s State) String() string {
@@ -21,9 +22,19 @@ func (s State) String() string {
 		return "processing"
 	case StateApproval:
 		return "approval"
+	case StateModal:
+		return "modal"
 	default:
 		return "unknown"
 	}
+}
+
+// AcceptsInput reports whether a state can receive an injected message.
+//
+// StateTyping qualifies only because the caller waits for a typing lull and restores the
+// user's text afterward; every other non-idle state means something else owns the keyboard.
+func (s State) AcceptsInput() bool {
+	return s == StateIdle || s == StateTyping
 }
 
 // TUIProfile defines how to interact with a specific TUI application.

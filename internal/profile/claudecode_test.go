@@ -4,52 +4,101 @@ import "testing"
 
 var cc = &ClaudeCode{}
 
+// The fixtures below are verbatim `tmux capture-pane -p` output from Claude Code 2.1.220,
+// captured 2026-07-27 against live panes. Keeping them literal is the point: every state
+// bug this package has had came from guessing at the rendering instead of recording it.
+
 const idlePane = `⏺ Now both the source and cache are fixed.
 
 ✻ Baked for 41s
 
-──────────────────────────────────────────────────────────────────────────
+───────────────────────────────────── mc-agent-msg-optimizer/01-spiral-103320 ──
 ❯
-──────────────────────────────────────────────────────────────────────────
-  5h:13%(2h40m) wk:33%(1d16h) | ctx:6%
-  ⏵⏵ bypass permissions on (shift+tab to cycle)`
+────────────────────────────────────────────────────────────────────────────────
+  5h:9%(3h10m)▼27 wk:31%(2d20h)▼18 fable:18%(2d20h)▼31 | ctx:14%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
 
 const typingPane = `  One more question about the approach.
 
-──────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────
 ❯ I was typing something here
-──────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────
   5h:13%(4h0m) wk:39%(4h0m) | ctx:26%
   ⏵⏵ bypass permissions on (shift+tab to cycle)`
 
 const multilineTypingPane = `  Some agent output above.
 
-──────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────
 ❯ > Previous quoted text from the agent
 
   Currently I'm typing a long response that wraps
   to multiple lines in the prompt area
-──────────────────────────────────────────────────────────────────────────
+────────────────────────────────────────────────────────────────────────────────
   5h:13%(4h0m) wk:39%(4h0m) | ctx:26%
   ⏵⏵ bypass permissions on (shift+tab to cycle)`
 
-const processingPane = `⏺ Bash(tmux capture-pane -p ...)
-  ⎿  Running…
+// processingPane is a turn in flight. The working indicator renders *above* the prompt
+// separator — not on the status line — and carries an elapsed-time parenthetical.
+const processingPane = `✽ Gesticulating… (31s · ↓ 813 tokens)
 
-──────────────────────────────────────────────────────────────────────────
+──────────────────────────────── mc-unopenable-claims-issue/01-spiral-102208 ──
 ❯
-──────────────────────────────────────────────────────────────────────────
-  5h:14%(3h58m) wk:39%(3h58m) | ctx:7%
-  ⏵⏵ bypass permissions on · Research tmux APIs (running)`
+────────────────────────────────────────────────────────────────────────────────
+  5h:9%(3h9m)▼27 wk:31%(2d19h)▼18 fable:18%(2d19h)▼31 | ctx:53%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
 
-const approvalPane = `⏺ I want to run this command.
+// compactingPane is the same shape with a different verb — proof the pattern keys on the
+// elapsed-time parenthetical rather than on a list of known spinner words.
+const compactingPane = `❯ /compact
+· Compacting conversation… (45s)
+  ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱ 39%
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  5h:13%(2h48m)▼30 wk:32%(2d19h)▼18 fable:18%(2d19h)▼32 | ctx:6%
+  ⏸ manual mode on · ← for agents`
 
-──────────────────────────────────────────────────────────────────────────
-  Allow Bash(rm -rf /tmp/test)?
-  (y) Yes  (n) No  (a) Always allow  (d) Always deny
-──────────────────────────────────────────────────────────────────────────
-  5h:13%(4h0m) wk:39%(4h0m) | ctx:12%
-  ⏵ default permissions (shift+tab to cycle)`
+// busyButIdleLookingPane is a session the registry reported as "busy" while rendering
+// nothing that distinguishes it from a resting prompt. It is the reason this package
+// cannot be the only signal — see TestBusyIsSometimesUnscrapeable.
+const busyButIdleLookingPane = `  ⎿  Tip: Share Claude Code and earn $10 in usage credits · /passes
+
+──────────────────────── mc-stop-keeper-mission-control/01-spiral-102217 ──
+❯
+────────────────────────────────────────────────────────────────────────────────
+  5h:9%(3h9m)▼27 wk:31%(2d19h)▼18 fable:18%(2d19h)▼31 | ctx:22%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
+
+// approvalPane is a real tool-permission prompt. Injecting here would pick a menu entry.
+const approvalPane = ` Read file
+  Read(/tmp/am-handoff.md)
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, allow reading from tmp/ during this session
+   3. No
+ Esc to cancel · Tab to amend`
+
+// questionPickerPane is an AskUserQuestion picker. It replaces the prompt area *and* the
+// status line, which is why detection used to fail here and report "not Claude Code".
+const questionPickerPane = `
+────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions ·
+Esc to cancel`
+
+// rewindPane is the menu that Escape opens on an already-empty prompt. The session
+// registry reports this one as "idle", so the scrape is the only thing that sees it.
+const rewindPane = `────────────────────────────────────────────────────────────────────────────────
+  Rewind
+  Restore the code and/or conversation to the point before…
+   ↑ 1 more above
+    /compact
+    No code changes
+    [mc-agent-msg-optimizer:0.0 -> am-probe:0.0] Name three tmux subcommands.
+    No code changes
+  ❯ (current)
+  Enter to continue · Esc to cancel`
 
 const nonCCPane = `joshuajolley@Joshuas-MacBook-Pro ~ % ls
 Desktop  Documents  Downloads
@@ -65,6 +114,8 @@ func TestDetectTUI(t *testing.T) {
 		{"typing CC pane", typingPane, true},
 		{"processing CC pane", processingPane, true},
 		{"approval CC pane", approvalPane, true},
+		{"question picker", questionPickerPane, true},
+		{"rewind menu", rewindPane, true},
 		{"plain shell", nonCCPane, false},
 	}
 	for _, tt := range tests {
@@ -87,7 +138,10 @@ func TestDetectState(t *testing.T) {
 		{"typing", typingPane, StateTyping},
 		{"multiline typing", multilineTypingPane, StateTyping},
 		{"processing", processingPane, StateProcessing},
+		{"compacting", compactingPane, StateProcessing},
 		{"approval", approvalPane, StateApproval},
+		{"question picker", questionPickerPane, StateModal},
+		{"rewind menu", rewindPane, StateModal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -96,6 +150,49 @@ func TestDetectState(t *testing.T) {
 				t.Errorf("DetectState = %v, want %v", got, tt.expect)
 			}
 		})
+	}
+}
+
+// TestStatesRefusingInput pins the safety contract: only idle and typing may be written
+// to. A regression that lets a modal or an in-flight turn through would answer a dialog
+// on the user's behalf or interleave with a running turn.
+func TestStatesRefusingInput(t *testing.T) {
+	refuse := []struct {
+		name  string
+		input string
+	}{
+		{"processing", processingPane},
+		{"compacting", compactingPane},
+		{"approval", approvalPane},
+		{"question picker", questionPickerPane},
+		{"rewind menu", rewindPane},
+	}
+	for _, tt := range refuse {
+		t.Run(tt.name, func(t *testing.T) {
+			if state := cc.DetectState(tt.input); state.AcceptsInput() {
+				t.Errorf("DetectState = %v, which accepts input; want a refusing state", state)
+			}
+		})
+	}
+}
+
+// TestBusyIsSometimesUnscrapeable documents a genuine limit rather than a bug. This
+// capture came from a session the registry reported as "busy"; nothing in the rendering
+// says so. It is why messenger consults the session registry first.
+func TestBusyIsSometimesUnscrapeable(t *testing.T) {
+	if got := cc.DetectState(busyButIdleLookingPane); got != StateIdle {
+		t.Errorf("DetectState = %v, want %v — if this now detects busy, the scrape "+
+			"has gained a signal it did not have and the comment above is stale", got, StateIdle)
+	}
+}
+
+// TestClearInputIsSingleEscape guards the rewind bug: a second Escape lands on an empty
+// prompt, where Escape opens the rewind menu and wedges the target in a modal.
+func TestClearInputIsSingleEscape(t *testing.T) {
+	keys := cc.ClearInputKeys()
+	if len(keys) != 1 {
+		t.Fatalf("ClearInputKeys returned %d keys (%v); want exactly 1 — a second "+
+			"Escape opens the rewind menu", len(keys), keys)
 	}
 }
 
@@ -109,6 +206,7 @@ func TestParsePromptContent(t *testing.T) {
 		{"single line", typingPane, "I was typing something here"},
 		{"multiline", multilineTypingPane, "> Previous quoted text from the agent\nCurrently I'm typing a long response that wraps\nto multiple lines in the prompt area"},
 		{"approval (no prompt)", approvalPane, ""},
+		{"question picker (no prompt)", questionPickerPane, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

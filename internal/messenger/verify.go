@@ -36,25 +36,33 @@ func normalizeWhitespace(s string) string {
 	return strings.Join(fields, " ")
 }
 
-// VerifyPasteInBuffer checks that a "[Pasted text #N]" block has appeared
-// in the TUI's prompt area. Used after paste-buffer injection for large messages.
-func VerifyPasteInBuffer(capture CaptureFunc, p profile.TUIProfile) (bool, error) {
+// VerifyPasteInBuffer checks that a pasted message has arrived in the prompt area.
+//
+// Claude Code renders a paste one of two ways — collapsed to a "[Pasted text #N]" chip,
+// or expanded inline — and which one depends on the content, not on anything the caller
+// controls. Accepting only the chip means a paste that rendered inline reads as a failed
+// injection, and the send aborts having already put the text in someone's prompt.
+func VerifyPasteInBuffer(capture CaptureFunc, expectedText string, p profile.TUIProfile) (bool, error) {
 	content, err := capture()
 	if err != nil {
 		return false, fmt.Errorf("verify paste in buffer: %w", err)
 	}
 	promptContent := p.ParsePromptContent(content)
-	return pastedTextPattern.MatchString(promptContent), nil
+	if pastedTextPattern.MatchString(promptContent) {
+		return true, nil
+	}
+	return strings.Contains(normalizeWhitespace(promptContent), normalizeWhitespace(expectedText)), nil
 }
 
-// VerifyPasteDelivered polls the pane to confirm a paste block has been
-// consumed by the TUI (no longer present in the prompt area).
-func VerifyPasteDelivered(capture CaptureFunc, p profile.TUIProfile) (bool, error) {
+// VerifyPasteDelivered polls the pane to confirm a pasted message has been consumed by
+// the TUI — neither the paste chip nor the text itself still sitting in the prompt.
+func VerifyPasteDelivered(capture CaptureFunc, expectedText string, p profile.TUIProfile) (bool, error) {
 	const (
 		maxAttempts  = 3
 		pollInterval = 500 * time.Millisecond
 	)
 
+	expected := normalizeWhitespace(expectedText)
 	for i := 0; i < maxAttempts; i++ {
 		if i > 0 {
 			time.Sleep(pollInterval)
@@ -64,7 +72,8 @@ func VerifyPasteDelivered(capture CaptureFunc, p profile.TUIProfile) (bool, erro
 			return false, fmt.Errorf("verify paste delivered (attempt %d): %w", i+1, err)
 		}
 		promptContent := p.ParsePromptContent(content)
-		if !pastedTextPattern.MatchString(promptContent) {
+		if !pastedTextPattern.MatchString(promptContent) &&
+			!strings.Contains(normalizeWhitespace(promptContent), expected) {
 			return true, nil
 		}
 	}

@@ -3,9 +3,12 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"text/tabwriter"
 
 	"github.com/joshuajolley/agent-msg/internal/format"
 	"github.com/joshuajolley/agent-msg/internal/profile"
+	"github.com/joshuajolley/agent-msg/internal/session"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 	"github.com/spf13/cobra"
 )
@@ -14,8 +17,12 @@ func newListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List tmux panes with detected TUI agents",
-		Long:  `Scans all tmux panes, detects running AI agent TUIs, and displays their state.`,
-		RunE:  runList,
+		Long: `Scans all tmux panes, detects running AI agent TUIs, and displays their state.
+
+SESSION is what Claude Code reports about itself and is authoritative for whether the
+agent is working. PANE is what the terminal shows, which additionally catches modal
+dialogs the session registry reports as idle.`,
+		RunE: runList,
 	}
 }
 
@@ -26,9 +33,11 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	registry := profile.NewRegistry()
+	sessions := session.NewStore("")
 
-	fmt.Fprintf(os.Stdout, "%-25s %-15s %-12s %s\n", "ADDRESS", "TUI", "STATE", "PROMPT")
-	fmt.Fprintf(os.Stdout, "%-25s %-15s %-12s %s\n", "-------", "---", "-----", "------")
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	defer w.Flush()
+	fmt.Fprintln(w, "ADDRESS\tTUI\tSESSION\tPANE\tPROMPT")
 
 	for _, pane := range panes {
 		content, err := tmux.CapturePaneContent(pane.Address)
@@ -41,15 +50,23 @@ func runList(cmd *cobra.Command, args []string) error {
 
 		detected := registry.Detect(content)
 		if detected == nil {
-			fmt.Fprintf(os.Stdout, "%-25s %-15s %-12s %s\n", pane.Address, "unknown", "-", "-")
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", pane.Address, "unknown", "-", "-", "-")
 			continue
 		}
 
-		state := detected.DetectState(content)
-		prompt := detected.ParsePromptContent(content)
-		prompt = format.Truncate(prompt, 40)
+		sessionState := "-"
+		if pid, err := strconv.Atoi(pane.PID); err == nil {
+			if sess, err := sessions.ForProcess(pid); err == nil {
+				sessionState = sess.Describe()
+			}
+		}
 
-		fmt.Fprintf(os.Stdout, "%-25s %-15s %-12s %s\n", pane.Address, detected.Name(), state, prompt)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+			pane.Address,
+			detected.Name(),
+			sessionState,
+			detected.DetectState(content),
+			format.Truncate(detected.ParsePromptContent(content), 40))
 	}
 
 	return nil
