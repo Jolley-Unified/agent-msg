@@ -82,7 +82,7 @@ func (c *ClaudeCode) DetectTUI(captureOutput string) bool {
 func (c *ClaudeCode) DetectState(captureOutput string) State {
 	promptArea := extractPromptArea(captureOutput)
 
-	if isApprovalState(promptArea) || isApprovalState(captureOutput) {
+	if isApprovalState(captureOutput) {
 		return StateApproval
 	}
 	if isModalState(captureOutput) {
@@ -108,12 +108,13 @@ func (c *ClaudeCode) ParsePromptContent(captureOutput string) string {
 
 // ClearInputKeys returns the keys that empty Claude Code's prompt buffer.
 //
-// Exactly one Escape. A second one would land on a now-empty prompt, and Escape on an
-// empty prompt opens the rewind menu — leaving the target wedged in a modal with the
-// message lost. Callers must also skip this entirely when the prompt is already empty,
-// for the same reason.
+// C-u, not Escape. Escape is overloaded here and neither arity of it is safe: one Escape
+// does not empty the buffer at all — the message then gets typed onto the end of whatever
+// the user had written and submitted along with it — and a second Escape lands on a
+// now-empty prompt, where Escape opens the rewind menu and wedges the pane in a modal.
+// C-u just clears the line, with no modal behaviour to get wrong.
 func (c *ClaudeCode) ClearInputKeys() []string {
-	return []string{tmux.KeyEscape}
+	return []string{tmux.KeyClearLine}
 }
 
 func (c *ClaudeCode) SubmitKeys() []string {
@@ -172,16 +173,12 @@ func extractPromptArea(output string) string {
 	return strings.Join(lines[topSep+1:bottomSep], "\n")
 }
 
-// isApprovalState checks if the prompt area contains approval patterns.
-func isApprovalState(promptArea string) bool {
-	if promptArea == "" {
-		return false
-	}
-	// If prompt indicator is present, it's not an approval state
-	if promptPattern.MatchString(promptArea) {
-		return false
-	}
-	return approvalPattern.MatchString(promptArea)
+// isApprovalState reports whether an approve/deny prompt is on screen.
+//
+// Scans the whole capture: an approval dialog replaces the prompt area entirely, so
+// there is no prompt area left to look in.
+func isApprovalState(captureOutput string) bool {
+	return approvalPattern.MatchString(captureOutput)
 }
 
 // isModalState reports whether a dialog owns the keyboard.

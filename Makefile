@@ -11,8 +11,9 @@ test:
 	go test ./... -v -count=1
 
 # Drives a real Claude Code session. Costs tokens, so it stays out of `make test`.
+# Hands the harness the binary `build` just produced rather than letting it compile its own.
 live-test: build
-	./scripts/live-harness.sh
+	AGENT_MSG_BIN=$(CURDIR)/$(BINARY) ./scripts/live-harness.sh
 
 # self-compact ships alongside the binary. It is meant to be a bare command an agent can
 # run without knowing anything about agent-msg, which only holds if it is on PATH too.

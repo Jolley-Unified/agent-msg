@@ -74,7 +74,12 @@ until tmux capture-pane -p -t "$target" 2>/dev/null | grep -q 'ctx:'; do
         tmux capture-pane -p -t "$target" 2>/dev/null | tail -12
         exit 1
     }
-    if tmux capture-pane -p -t "$target" 2>/dev/null | grep -qiE 'esc to|enter to (confirm|select)'; then
+    frame=$(tmux capture-pane -p -t "$target" 2>/dev/null)
+    if grep -qi "trust this folder" <<<"$frame"; then
+        # Escape here means "No, exit" — it would kill the session this is trying to
+        # start. The directory is a scratch dir this script just created.
+        tmux send-keys -t "$target" Enter
+    elif grep -qiE 'esc to (cancel|keep)' <<<"$frame"; then
         tmux send-keys -t "$target" Escape
     fi
     sleep 3
@@ -83,11 +88,17 @@ pane_pid=$(tmux list-panes -t "$target" -F '#{pane_pid}')
 echo "  pane_pid=$pane_pid"
 
 info "1. session registry is joined to the pane"
-if "$BIN" list 2>/dev/null | grep -q "^$target.*claude-code"; then
-    ok "pane is recognised as claude-code"
-else
-    bad "pane not recognised"
-fi
+# Retried: the status line appears a beat before the pane settles into its resting
+# layout, so a single check here races the UI rather than testing anything.
+recognised=0
+for _ in 1 2 3 4 5; do
+    if "$BIN" list 2>/dev/null | grep -q "^$target.*claude-code"; then
+        recognised=1
+        break
+    fi
+    sleep 2
+done
+(( recognised == 1 )) && ok "pane is recognised as claude-code" || bad "pane not recognised"
 if [[ -f "$HOME/.claude/sessions/$pane_pid.json" ]]; then
     ok "registry entry found by pane pid"
 else

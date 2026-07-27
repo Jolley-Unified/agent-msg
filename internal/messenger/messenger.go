@@ -39,10 +39,6 @@ type SendOptions struct {
 	// Claude Code only intercepts a line that begins with "/", so a prefixed "/compact"
 	// arrives as ordinary text and does nothing.
 	Raw bool
-
-	// SessionDir overrides the Claude Code session registry location. Empty means the
-	// real one; tests point it at a fixture directory.
-	SessionDir string
 }
 
 // SendResult contains the outcome of a send operation.
@@ -53,7 +49,6 @@ type SendResult struct {
 	SavedPrompt    string
 	MessageSent    string
 	RestoredPrompt bool
-	WaitedFor      time.Duration
 }
 
 // sendContext holds shared state across the send pipeline steps.
@@ -66,6 +61,7 @@ type sendContext struct {
 	usedPaste   bool // true when message was injected via paste-buffer
 	sessions    *session.Store
 	panePID     int // 0 when the pane's pid could not be resolved
+	sessionPID  int // pid owning the registry entry; 0 when there is none
 }
 
 // Send orchestrates the full message delivery flow.
@@ -77,7 +73,7 @@ func Send(opts SendOptions) (*SendResult, error) {
 		opts:     opts,
 		ctx:      ctx,
 		result:   &SendResult{},
-		sessions: session.NewStore(opts.SessionDir),
+		sessions: session.NewStore(""),
 	}
 
 	if err := sc.resolveAndDetect(); err != nil {
@@ -149,18 +145,39 @@ func (sc *sendContext) resolveAndDetect() error {
 	} else {
 		logVerbose(sc.opts.Verbose, "could not resolve pane pid: %v", err)
 	}
+	sc.resolveSessionPID()
 	return nil
 }
 
-// lookupSession returns the registry entry for the target pane, or nil when there isn't
-// one to be had. A nil session means "unknown", never "idle".
-func (sc *sendContext) lookupSession() *session.Session {
+// resolveSessionPID finds which pid owns the target pane's registry entry, once.
+//
+// The answer cannot change while a send is in flight — a pane does not swap the process
+// running in it — but finding it can be expensive: when the pane pid is a shell rather
+// than claude itself, the descendant walk reads the whole process table. Doing that per
+// poll tick would mean ~1800 `ps` invocations behind a single queued self-compact.
+func (sc *sendContext) resolveSessionPID() {
 	if sc.panePID == 0 {
-		return nil
+		return
 	}
 	sess, err := sc.sessions.ForProcess(sc.panePID)
 	if err != nil {
 		logVerbose(sc.opts.Verbose, "no session registry entry for pid %d: %v", sc.panePID, err)
+		return
+	}
+	sc.sessionPID = sess.PID
+}
+
+// lookupSession re-reads the registry entry for the target pane, or returns nil when
+// there is none to be had. A nil session means "unknown", never "idle".
+//
+// Only the file is re-read per tick; which file to read was settled by resolveSessionPID.
+func (sc *sendContext) lookupSession() *session.Session {
+	if sc.sessionPID == 0 {
+		return nil
+	}
+	sess, err := sc.sessions.ByPID(sc.sessionPID)
+	if err != nil {
+		logVerbose(sc.opts.Verbose, "session %d no longer readable: %v", sc.sessionPID, err)
 		return nil
 	}
 	return sess
@@ -168,9 +185,7 @@ func (sc *sendContext) lookupSession() *session.Session {
 
 // waitUntilReady polls until the pane will accept an injected message.
 func (sc *sendContext) waitUntilReady() error {
-	started := time.Now()
 	state, status, err := sc.waitForReady()
-	sc.result.WaitedFor = time.Since(started)
 	sc.result.TargetState = state
 	sc.result.SessionStatus = status
 	return err
@@ -204,39 +219,31 @@ func (sc *sendContext) waitForReady() (profile.State, string, error) {
 			status = sess.Describe()
 		}
 
-		switch state {
-		case profile.StateApproval:
+		// Refusals first, so an ambiguous capture degrades toward declining to inject.
+		if state == profile.StateApproval || state == profile.StateModal {
 			return state, status, fmt.Errorf(
-				"target %s is showing an approval prompt; refusing to inject "+
-					"(the message would be read as the approve/deny answer)", sc.opts.Target)
-		case profile.StateModal:
+				"target %s has a %s prompt open; refusing to inject "+
+					"(the message would be read as the answer)", sc.opts.Target, state)
+		}
+		if sess != nil && sess.Blocked() {
 			return state, status, fmt.Errorf(
-				"target %s has a dialog open; refusing to inject "+
-					"(the message would be read as the answer)", sc.opts.Target)
+				"target %s is waiting on input (%s); refusing to inject "+
+					"(the message would be read as the answer)", sc.opts.Target, sess.WaitingFor)
 		}
 
-		if sess != nil {
-			if sess.Blocked() {
-				return state, status, fmt.Errorf(
-					"target %s is waiting on input (%s); refusing to inject "+
-						"(the message would be read as the answer)", sc.opts.Target, sess.WaitingFor)
-			}
-			if sess.Ready() && state.AcceptsInput() {
-				return state, status, nil
-			}
-			if sc.opts.Force && state.AcceptsInput() {
+		// Readiness is a conjunction over two signals, one of which may be absent: a
+		// non-Claude TUI, or a Claude session that has not written its registry file yet.
+		// Absent means unknown, so the scrape carries it alone — but --force has to mean
+		// the same thing either way, which is why it is tested here rather than inside a
+		// has-a-session branch.
+		if state.AcceptsInput() && (sess == nil || sess.Ready() || sc.opts.Force) {
+			if sess != nil && !sess.Ready() {
 				logVerbose(sc.opts.Verbose, "target is %s, sending anyway (--force)", sess.Describe())
-				return state, status, nil
 			}
-			logVerbose(sc.opts.Verbose, "target is %s, waiting...", sess.Describe())
-		} else {
-			// No registry entry: a non-Claude TUI, or a session that has not written one
-			// yet. The scrape is all there is, so require it to look unambiguously ready.
-			if state.AcceptsInput() {
-				return state, status, nil
-			}
-			logVerbose(sc.opts.Verbose, "pane is %s, waiting...", state)
+			return state, status, nil
 		}
+		logVerbose(sc.opts.Verbose, "target not ready (pane: %s, session: %s), waiting...",
+			state, describeOrUnknown(status))
 
 		select {
 		case <-sc.ctx.Done():
@@ -335,9 +342,10 @@ func (sc *sendContext) abandonInjection() {
 // type Claude's own suggestion into the user's input box, where it compounds: the next
 // send saves it again, now as real text.
 //
-// Clearing settles it empirically. Whatever survives an Escape was never in the buffer,
-// so anything short of a demonstrably emptied prompt means there is nothing safe to
-// restore.
+// Clearing settles it empirically: text that is unchanged by an Escape was never in the
+// buffer to begin with. The comparison is against what was saved, not against empty —
+// Claude Code draws a fresh suggestion as soon as the buffer empties, so "the prompt is
+// non-empty afterwards" would throw away perfectly real text the user had typed.
 func (sc *sendContext) clearInput() error {
 	if sc.result.SavedPrompt == "" {
 		return nil
@@ -354,9 +362,9 @@ func (sc *sendContext) clearInput() error {
 	if err != nil {
 		return fmt.Errorf("verify cleared: %w", err)
 	}
-	if remaining := sc.prof.ParsePromptContent(capture); remaining != "" {
+	if remaining := sc.prof.ParsePromptContent(capture); remaining == sc.result.SavedPrompt {
 		logVerbose(sc.opts.Verbose,
-			"prompt still shows %q after clearing — treating it as rendered text, not input; will not restore",
+			"prompt still shows %q after clearing — rendered text, not input; will not restore",
 			format.Truncate(remaining, 50))
 		sc.result.SavedPrompt = ""
 	}
@@ -408,10 +416,10 @@ func (sc *sendContext) verifyAndSubmit() error {
 }
 
 const (
-	bufferVerifyAttempts  = 5
-	bufferVerifyInterval  = 200 * time.Millisecond
-	pasteVerifyAttempts   = 15
-	pasteVerifyInterval   = 300 * time.Millisecond
+	bufferVerifyAttempts = 5
+	bufferVerifyInterval = 200 * time.Millisecond
+	pasteVerifyAttempts  = 15
+	pasteVerifyInterval  = 300 * time.Millisecond
 )
 
 func (sc *sendContext) waitForBufferVerification() error {
@@ -462,4 +470,3 @@ func logVerbose(verbose bool, fmt_ string, args ...any) {
 		log.Printf("[agent-msg] "+fmt_, args...)
 	}
 }
-

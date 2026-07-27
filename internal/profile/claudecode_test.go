@@ -1,6 +1,10 @@
 package profile
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/joshuajolley/agent-msg/internal/tmux"
+)
 
 var cc = &ClaudeCode{}
 
@@ -186,13 +190,18 @@ func TestBusyIsSometimesUnscrapeable(t *testing.T) {
 	}
 }
 
-// TestClearInputIsSingleEscape guards the rewind bug: a second Escape lands on an empty
-// prompt, where Escape opens the rewind menu and wedges the target in a modal.
-func TestClearInputIsSingleEscape(t *testing.T) {
+// TestClearInputAvoidsEscape guards both halves of the Escape trap, each of which was
+// observed against a live pane: one Escape leaves the buffer intact, so the message is
+// appended to the user's text and submitted with it; two Escapes clear it but the second
+// lands on an empty prompt, where Escape opens the rewind menu.
+func TestClearInputAvoidsEscape(t *testing.T) {
 	keys := cc.ClearInputKeys()
 	if len(keys) != 1 {
-		t.Fatalf("ClearInputKeys returned %d keys (%v); want exactly 1 — a second "+
-			"Escape opens the rewind menu", len(keys), keys)
+		t.Fatalf("ClearInputKeys returned %d keys (%v); want exactly 1", len(keys), keys)
+	}
+	if keys[0] != tmux.KeyClearLine {
+		t.Errorf("ClearInputKeys = %v, want %q — Escape does not reliably clear the "+
+			"buffer and opens the rewind menu when it is already empty", keys, tmux.KeyClearLine)
 	}
 }
 

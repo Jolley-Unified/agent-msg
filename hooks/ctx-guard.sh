@@ -45,8 +45,9 @@ if [[ ! -f "$sidecar" && -n "$session_id" ]]; then
 fi
 [[ -f "${sidecar:-}" ]] || exit 0
 
+# read splits on tabs under the default IFS, so @tsv feeds it directly.
 read -r pct sid pane_pid < <(jq -r '[(.used_percentage // 0), (.session_id // ""), (.pid // 0)] | @tsv' \
-    "$sidecar" 2>/dev/null | tr '\t' ' ')
+    "$sidecar" 2>/dev/null)
 [[ -n "${pct:-}" ]] || exit 0
 
 # Integer compare; the sidecar carries a float.
@@ -65,7 +66,6 @@ if [[ -f "$guard" ]]; then
     # a truncated state file should re-arm the guard, not disable it.
     read -r last_fired last_pct fires < "$guard" 2>/dev/null || true
 fi
-last_fired=${last_fired:-0}; last_pct=${last_pct:-0}; fires=${fires:-0}
 [[ "$last_fired" =~ ^[0-9]+$ ]] || last_fired=0
 [[ "$last_pct" =~ ^[0-9]+$ ]] || last_pct=0
 [[ "$fires" =~ ^[0-9]+$ ]] || fires=0

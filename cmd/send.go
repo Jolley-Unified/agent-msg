@@ -78,6 +78,9 @@ as the answer.`,
 	cmd.Flags().BoolVar(&force, "force", false, "inject without waiting for a busy target")
 	cmd.Flags().BoolVar(&raw, "raw", false, "send without the routing header (required for slash commands)")
 	cmd.Flags().IntVar(&timeout, "timeout", 30, "max wait time in seconds")
+	// Cobra keys this off whether the flag was *given*, which sniffing the values cannot
+	// do: `--pid 0` and `--target ""` are explicit choices, not absent ones.
+	cmd.MarkFlagsMutuallyExclusive("target", "self", "pid")
 
 	return cmd
 }
@@ -87,17 +90,9 @@ as the answer.`,
 // --self exists for callers that are the target: an agent messaging itself, or a hook
 // running as a child of the session it belongs to. --pid covers callers that hold a
 // Claude Code pid — from the session registry — but don't know where it is displayed.
+// Mutual exclusion is enforced by cobra at flag-parse time; this only has to turn
+// whichever one was given into a pane address.
 func resolveTarget(target *string, self bool, pid int) error {
-	given := 0
-	for _, set := range []bool{*target != "", self, pid != 0} {
-		if set {
-			given++
-		}
-	}
-	if given > 1 {
-		return fmt.Errorf("--target, --self and --pid are mutually exclusive")
-	}
-
 	switch {
 	case self:
 		own, err := tmux.CurrentPane()

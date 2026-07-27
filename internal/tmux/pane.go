@@ -11,6 +11,9 @@ import (
 const (
 	KeyEscape = "Escape"
 	KeyEnter  = "Enter"
+	// KeyClearLine empties an input buffer without any modal side effect, which is what
+	// makes it the right way to clear a prompt — see ClaudeCode.ClearInputKeys.
+	KeyClearLine = "C-u"
 )
 
 // PaneInfo holds metadata about a tmux pane.

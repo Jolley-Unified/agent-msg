@@ -31,19 +31,63 @@ func (s *Store) ForProcess(pid int) (*Session, error) {
 	if err != nil {
 		return nil, ErrNoSession
 	}
+	if sess := s.searchDescendants(pid, children); sess != nil {
+		return sess, nil
+	}
+	return nil, ErrNoSession
+}
 
+// Index resolves many pids to their sessions in one pass.
+//
+// ForProcess answers one pid and may read the process table to do it. Calling it in a loop
+// — once per tmux pane, say — repeats that whole-table read for every pid that isn't
+// directly a session owner, which is most of them on a machine with many panes. This reads
+// the registry once and the process table at most once, whatever the number of pids.
+//
+// Pids with no live session are absent from the result rather than mapped to nil.
+func (s *Store) Index(pids []int) map[int]*Session {
+	found := make(map[int]*Session, len(pids))
+
+	var unresolved []int
+	for _, pid := range pids {
+		if sess, err := s.ByPID(pid); err == nil {
+			found[pid] = sess
+		} else if err == ErrNoSession {
+			// A dead entry is a final answer for that pid; only a missing one is worth
+			// a descendant search.
+			unresolved = append(unresolved, pid)
+		}
+	}
+	if len(unresolved) == 0 {
+		return found
+	}
+
+	children, err := childMap()
+	if err != nil {
+		return found
+	}
+	for _, pid := range unresolved {
+		if sess := s.searchDescendants(pid, children); sess != nil {
+			found[pid] = sess
+		}
+	}
+	return found
+}
+
+// searchDescendants walks down from pid looking for a process with a session entry.
+func (s *Store) searchDescendants(pid int, children map[int][]int) *Session {
 	frontier := children[pid]
 	for depth := 0; depth < maxWalkDepth && len(frontier) > 0; depth++ {
 		var next []int
 		for _, child := range frontier {
 			if sess, err := s.ByPID(child); err == nil {
-				return sess, nil
+				return sess
 			}
 			next = append(next, children[child]...)
 		}
 		frontier = next
 	}
-	return nil, ErrNoSession
+	return nil
 }
 
 // childMap returns a parent-pid to child-pids index of the current process table.

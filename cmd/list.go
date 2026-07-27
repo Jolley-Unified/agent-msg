@@ -33,7 +33,17 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	registry := profile.NewRegistry()
-	sessions := session.NewStore("")
+
+	// Resolved in one pass rather than per pane: a per-pane lookup re-reads the whole
+	// process table for every pane that isn't directly a session owner, which on a busy
+	// machine is most of them.
+	pids := make([]int, 0, len(panes))
+	for _, pane := range panes {
+		if pid, err := strconv.Atoi(pane.PID); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	sessions := session.NewStore("").Index(pids)
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	defer w.Flush()
@@ -56,7 +66,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 		sessionState := "-"
 		if pid, err := strconv.Atoi(pane.PID); err == nil {
-			if sess, err := sessions.ForProcess(pid); err == nil {
+			if sess, ok := sessions[pid]; ok {
 				sessionState = sess.Describe()
 			}
 		}
