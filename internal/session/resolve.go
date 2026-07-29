@@ -37,6 +37,27 @@ func (s *Store) ForProcess(pid int) (*Session, error) {
 	return nil, ErrNoSession
 }
 
+// BySessionID finds the live session with this id.
+//
+// The registry is keyed on pid, so this is a scan — but it is the join that lets a caller
+// name a session by the id Claude Code already handed it, instead of reasoning about pids
+// it has no business knowing.
+func (s *Store) BySessionID(id string) (*Session, error) {
+	if id == "" {
+		return nil, ErrNoSession
+	}
+	sessions, err := s.All()
+	if err != nil {
+		return nil, err
+	}
+	for _, sess := range sessions {
+		if sess.SessionID == id {
+			return sess, nil
+		}
+	}
+	return nil, ErrNoSession
+}
+
 // Index resolves many pids to their sessions in one pass.
 //
 // ForProcess answers one pid and may read the process table to do it. Calling it in a loop

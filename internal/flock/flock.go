@@ -61,6 +61,28 @@ func Acquire(path string, deadline <-chan struct{}) (*Lock, error) {
 // Callers wrap it with whatever their own timeout means to a user.
 var ErrTimeout = fmt.Errorf("timed out waiting for lock")
 
+// TryAcquire attempts the lock once and reports whether it was free.
+//
+// This is how a caller asks "is somebody already doing this?" without joining the queue.
+// The guard uses it to notice a send already in flight to a pane: the sender holds its
+// lock for the whole wait-for-idle, so a held lock is a precise "already asking" signal —
+// and the file merely existing proves nothing, since it is created on first use and never
+// removed.
+func TryAcquire(path string) (lock *Lock, free bool, err error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("open lock %s: %w", path, err)
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		if err == syscall.EWOULDBLOCK {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return &Lock{file: file}, true, nil
+}
+
 // Release drops the lock. Safe on a nil Lock.
 func (l *Lock) Release() {
 	if l == nil || l.file == nil {

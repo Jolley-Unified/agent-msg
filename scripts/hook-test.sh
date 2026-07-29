@@ -83,6 +83,7 @@ new_case() {
     mkdir -p "$CASE/home/.claude/.ctx" "$CASE/home/.claude/handoffs" "$CASE/home/.claude/sessions" "$CASE/bin"
     : > "$CASE/sends"
     : > "$CASE/log"
+    : > "$CASE/events.jsonl"
 
     cat > "$CASE/bin/agent-msg" <<SHIM
 #!/usr/bin/env bash
@@ -123,6 +124,7 @@ run_hook() { # script session_id
     HOME="$CASE/home" \
     AGENT_MSG_BIN="$CASE/bin/agent-msg" \
     AGENT_MSG_CTX_LOG="$CASE/log" \
+    AGENT_MSG_EVENT_LOG="$CASE/events.jsonl" \
         bash "$1" < "$CASE/stdin.json"
 }
 
@@ -145,6 +147,11 @@ sends() { # want
 
 logged() { grep -qF "$1" "$CASE/log"; }
 
+# The guard's decisions go to the event log now, not to guard.log: every evaluation is
+# recorded there with its outcome and reason, which is the whole point of the log.
+evented() { grep -qF "$1" "$CASE/events.jsonl"; }
+events() { grep -c . "$CASE/events.jsonl" 2>/dev/null || printf '0'; }
+
 SID="11111111-2222-3333-4444-555555555555"
 OTHER="99999999-8888-7777-6666-555555555555"
 
@@ -156,16 +163,31 @@ run_hook "$HOOKS/ctx-guard.sh" "$SID"
 check "one send" "$(sends 1)" "1"
 check "guard file keyed on the stdin session id" \
     "$([[ -f "$CASE/home/.claude/.ctx/$SID.guard" ]] && echo yes || echo no)" "yes"
-if logged "sidecar=" && logged "alive=true" && logged "source=pid"; then
-    ok "log records which sidecar was read, its age and its liveness"
+if evented '"sidecar":"' && evented '"sidecar_alive":true' && evented '"sidecar_source":"pid"' \
+   && evented '"sidecar_age_s"'; then
+    ok "event records which sidecar was read, its age and its liveness"
 else
-    bad "log is missing sidecar provenance: $(cat "$CASE/log")"
+    bad "event is missing sidecar provenance: $(cat "$CASE/events.jsonl")"
+fi
+if evented '"outcome":"fired"' && evented '"reason":"'; then
+    ok "the decision and its reason are recorded"
+else
+    bad "no named decision in the event log: $(cat "$CASE/events.jsonl")"
 fi
 
-new_case "guard: stays quiet below the threshold"
+# Not firing is a decision, and it used to leave no trace at all — so "the guard chose not
+# to" and "the guard never ran" were the same observation. End-state 2: every evaluation
+# is recorded, including the boring ones.
+new_case "guard: stays quiet below the threshold, but says so"
 sidecar "$$" "$SID" 12 5
 run_hook "$HOOKS/ctx-guard.sh" "$SID"
 check "no send" "$(sends 0)" "0"
+check "one event" "$(events)" "1"
+if evented '"outcome":"below-threshold"' && evented '"reason":"'; then
+    ok "the quiet evaluation is recorded with a reason"
+else
+    bad "a below-threshold evaluation left no trace: $(cat "$CASE/events.jsonl")"
+fi
 
 new_case "guard: a foreign sidecar under our pid must not fire or spend that session's budget"
 sidecar "$$" "$OTHER" 90 5
@@ -186,10 +208,10 @@ if DEAD="$(earlier_dead_pid)"; then
     check "one send" "$(sends 1)" "1"
     # Matched on the filename, not the full path: $TMPDIR ends in a slash, so building the
     # expected path by hand yields "//" where Go's filepath.Join has normalized it away.
-    if logged "pct=40" && logged ".ctx/$$.json"; then
+    if evented '"pct":40' && evented ".ctx/$$.json"; then
         ok "fired on the live sidecar's 40%, not the corpse's 44%"
     else
-        bad "wanted pct=40 from .ctx/$$.json, log says: $(cat "$CASE/log")"
+        bad "wanted pct=40 from .ctx/$$.json, events say: $(cat "$CASE/events.jsonl")"
     fi
 else
     bad "could not find a dead pid sorting before $$ — ordering not exercised"
@@ -200,7 +222,11 @@ DEAD="$(dead_pid)"
 sidecar "$DEAD" "$SID" 44 3600
 run_hook "$HOOKS/ctx-guard.sh" "$SID"
 check "no send" "$(sends 0)" "0"
-if logged "alive=false"; then ok "logged the stale read"; else bad "stale read not logged"; fi
+if evented '"sidecar_alive":false' && evented '"outcome":"stale-sidecar"'; then
+    ok "recorded the stale read"
+else
+    bad "stale read not recorded: $(cat "$CASE/events.jsonl")"
+fi
 
 # The case above never reaches the selection rule: --pid $PPID hits on the first try, so
 # the directory is never scanned. That only happens when the hint misses — a session
@@ -213,10 +239,10 @@ if DEAD="$(earlier_dead_pid "$LIVE")"; then
     sidecar "$LIVE" "$SID" 40 5       # the session's current sidecar, under another pid
     run_hook "$HOOKS/ctx-guard.sh" "$SID"
     check "one send" "$(sends 1)" "1"
-    if logged "pct=40" && logged ".ctx/$LIVE.json" && logged "source=scan"; then
+    if evented '"pct":40' && evented ".ctx/$LIVE.json" && evented '"sidecar_source":"scan"'; then
         ok "scanned and chose the live sidecar over the one listed first"
     else
-        bad "wanted pct=40 from .ctx/$LIVE.json via scan, log says: $(cat "$CASE/log")"
+        bad "wanted pct=40 from .ctx/$LIVE.json via scan, events say: $(cat "$CASE/events.jsonl")"
     fi
 else
     bad "could not find a dead pid sorting before $LIVE — ordering not exercised"
@@ -230,7 +256,11 @@ sidecar "$$" "$SID" 44 64800
 registry "$$" "$OTHER"   # the registry says this pid is somebody else's now
 run_hook "$HOOKS/ctx-guard.sh" "$SID"
 check "no send" "$(sends 0)" "0"
-if logged "alive=false"; then ok "counted as a stale read"; else bad "reissued pid passed as alive"; fi
+if evented '"sidecar_alive":false'; then
+    ok "counted as a stale read"
+else
+    bad "reissued pid passed as alive: $(cat "$CASE/events.jsonl")"
+fi
 
 echo "=== post-compact-resume.sh ==="
 
@@ -240,8 +270,12 @@ printf 'handoff body\n' > "$CASE/home/.claude/handoffs/$SID.md"
 printf '%s 44 1\n' "$(date +%s)" > "$CASE/home/.claude/.ctx/$SID.guard"
 run_hook "$HOOKS/post-compact-resume.sh" "$SID"
 check "one send" "$(sends 1)" "1"
-check "addressed by the validated pid" \
-    "$(grep -c -- "--pid $$" "$CASE/sends")" "1"
+# Addressing is by session id now. The hook no longer holds a pid at all, which is what
+# makes a foreign-pane injection unreachable rather than merely checked for: the id is the
+# lookup key, so there is nothing to validate after the fact. What that check used to
+# cover is pinned in Go — see TestBySessionID* in internal/session.
+check "addressed by session id, not a pid" \
+    "$(grep -c -- "--session-id $SID" "$CASE/sends")" "1"
 check "consumption stamped" \
     "$([[ -s "$CASE/home/.claude/handoffs/.consumed/$SID" ]] && echo yes || echo no)" "yes"
 check "guard cleared" \
@@ -261,26 +295,6 @@ sleep 1
 printf 'a second handoff, later in the same session\n' > "$CASE/home/.claude/handoffs/$SID.md"
 run_hook "$HOOKS/post-compact-resume.sh" "$SID"
 check "a fresh handoff is consumed again" "$(sends 2)" "2"
-
-# Matching session ids does not make a pid ours. The resume hook was reading the liveness
-# field and discarding it, so a reissued pid still got a resume aimed at it — the foreign
-# pane injection this end-state exists to prevent, surviving inside the fix for it.
-new_case "resume: will not inject at a pid the registry no longer says is ours"
-sidecar "$$" "$SID" 20 5
-registry "$$" "$OTHER"
-printf 'handoff body\n' > "$CASE/home/.claude/handoffs/$SID.md"
-run_hook "$HOOKS/post-compact-resume.sh" "$SID"
-check "no send" "$(sends 0)" "0"
-check "handoff left for a run that can address itself" \
-    "$([[ -e "$CASE/home/.claude/handoffs/.consumed/$SID" ]] && echo yes || echo no)" "no"
-
-new_case "resume: will not inject when no sidecar of ours can be found"
-sidecar "$$" "$OTHER" 20 5
-printf 'handoff body\n' > "$CASE/home/.claude/handoffs/$SID.md"
-run_hook "$HOOKS/post-compact-resume.sh" "$SID"
-check "no send into a pane we cannot prove is ours" "$(sends 0)" "0"
-check "and the handoff is left unconsumed for a run that can" \
-    "$([[ -e "$CASE/home/.claude/handoffs/.consumed/$SID" ]] && echo yes || echo no)" "no"
 
 new_case "resume: ignores a compaction with no handoff waiting"
 sidecar "$$" "$SID" 20 5

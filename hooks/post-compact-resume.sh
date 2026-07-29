@@ -74,25 +74,12 @@ message="[context guard] Your context was just compacted. You wrote yourself a h
 if [[ -n "${TMUX_PANE:-}" ]]; then
     addressing=(--self)
 else
-    # This used to read the pid straight out of $CTX_DIR/$PPID.json without ever checking
-    # whose session that file described — so a recycled pid pointed the resume at somebody
-    # else's pane. `ctx resolve` returns a pid only from a sidecar that agrees it belongs
-    # to this session; anything else and the resume does not go out at all.
-    resolved=$("$AGENT_MSG" ctx resolve --session-id "$session_id" --pid "$PPID" 2>/dev/null) || {
-        log "session=$session_id — no sidecar of our own to address from, not injecting"
-        exit 0
-    }
-    IFS=$'\t' read -r sidecar pane_pid alive _ <<< "$resolved"
-    [[ -n "${pane_pid:-}" ]] || { log "session=$session_id — cannot address own pane"; exit 0; }
-    # Matching session ids is not enough. The sidecar can be this session's own and still
-    # name a pid the OS has since handed to something else, and a resume aimed at a
-    # reissued pid lands in a stranger's pane. The guard makes the same check; this hook
-    # was reading the field and throwing it away.
-    if [[ "$alive" != "true" ]]; then
-        log "session=$session_id — sidecar $sidecar names a pid that is no longer ours, not injecting"
-        exit 0
-    fi
-    addressing=(--pid "$pane_pid")
+    # --session-id does the pid join in the binary, where the session registry already
+    # lives. The hook used to read a pid straight out of $CTX_DIR/$PPID.json without
+    # checking whose session that file described, which is how a resume could land in a
+    # stranger's pane; it then grew a validation step that duplicated a lookup agent-msg
+    # can simply do properly.
+    addressing=(--session-id "$session_id")
 fi
 
 # Stamped before the send, not after: the send is detached and its outcome is not knowable
@@ -111,10 +98,7 @@ fi
 # every check above, so a compaction this hook declines to act on cannot disarm a session.
 rm -f "$CTX_DIR/$session_id.guard" 2>/dev/null || true
 
-# nohup, not setsid — setsid does not exist on macOS and fails silently when stderr is
-# discarded, which looks exactly like a send that worked.
-nohup "$AGENT_MSG" send "${addressing[@]}" --raw --timeout 300 "$message" >/dev/null 2>&1 &
-disown 2>/dev/null || true
+"$AGENT_MSG" send "${addressing[@]}" --raw --detach --timeout 300 "$message"
 
 log "session=$session_id — resume injected from $handoff"
 exit 0

@@ -6,20 +6,23 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/messenger"
+	"github.com/joshuajolley/agent-msg/internal/session"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 	"github.com/spf13/cobra"
 )
 
 func newSendCmd() *cobra.Command {
 	var (
-		target  string
-		respond bool
-		dryRun  bool
-		force   bool
-		self    bool
-		raw     bool
-		pid     int
-		timeout int
+		target    string
+		respond   bool
+		dryRun    bool
+		force     bool
+		self      bool
+		raw       bool
+		detach    bool
+		pid       int
+		sessionID string
+		timeout   int
 	)
 
 	cmd := &cobra.Command{
@@ -37,7 +40,17 @@ as the answer.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			msg := strings.Join(args, " ")
 
-			if err := resolveTarget(&target, self, pid); err != nil {
+			// Detaching happens before anything else is resolved: the work belongs to
+			// the background copy, and doing it twice would mean two senders racing for
+			// the same pane.
+			if detach && !alreadyDetached() {
+				if !cmd.Flags().Changed("timeout") {
+					timeout = detachDefaultTimeout
+				}
+				return detachSelf()
+			}
+
+			if err := resolveTarget(&target, self, pid, sessionID); err != nil {
 				return err
 			}
 
@@ -73,6 +86,8 @@ as the answer.`,
 	cmd.Flags().StringVarP(&target, "target", "t", "", "target tmux pane (e.g., session:0.0)")
 	cmd.Flags().BoolVar(&self, "self", false, "target this pane (the caller's own session)")
 	cmd.Flags().IntVar(&pid, "pid", 0, "target the pane running this process id")
+	cmd.Flags().StringVar(&sessionID, "session-id", "", "target the pane running this Claude Code session id")
+	cmd.Flags().BoolVar(&detach, "detach", false, "return immediately and finish the send in the background")
 	cmd.Flags().BoolVarP(&respond, "respond", "r", false, "append response instructions")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show plan without injecting")
 	cmd.Flags().BoolVar(&force, "force", false, "inject without waiting for a busy target")
@@ -80,7 +95,7 @@ as the answer.`,
 	cmd.Flags().IntVar(&timeout, "timeout", 30, "max wait time in seconds")
 	// Cobra keys this off whether the flag was *given*, which sniffing the values cannot
 	// do: `--pid 0` and `--target ""` are explicit choices, not absent ones.
-	cmd.MarkFlagsMutuallyExclusive("target", "self", "pid")
+	cmd.MarkFlagsMutuallyExclusive("target", "self", "pid", "session-id")
 
 	return cmd
 }
@@ -90,10 +105,23 @@ as the answer.`,
 // --self exists for callers that are the target: an agent messaging itself, or a hook
 // running as a child of the session it belongs to. --pid covers callers that hold a
 // Claude Code pid — from the session registry — but don't know where it is displayed.
+// --session-id covers the hooks, which are handed a session id and should not have to
+// reason about pids at all: the pid↔session join already exists here, so doing it in
+// shell was duplicating a lookup the binary can do properly.
 // Mutual exclusion is enforced by cobra at flag-parse time; this only has to turn
 // whichever one was given into a pane address.
-func resolveTarget(target *string, self bool, pid int) error {
+func resolveTarget(target *string, self bool, pid int, sessionID string) error {
 	switch {
+	case sessionID != "":
+		sess, err := session.NewStore("").BySessionID(sessionID)
+		if err != nil {
+			return fmt.Errorf("--session-id %s: %w", sessionID, err)
+		}
+		pane, err := tmux.PaneForPID(sess.PID)
+		if err != nil {
+			return fmt.Errorf("--session-id %s: %w", sessionID, err)
+		}
+		*target = pane
 	case self:
 		own, err := tmux.CurrentPane()
 		if err != nil {

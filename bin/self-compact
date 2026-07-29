@@ -6,8 +6,8 @@
 #
 # The work is deferred rather than done here. A slash command only registers when it is
 # submitted at an idle prompt, and the caller is by definition mid-turn — it is the thing
-# running this script. So the injection is detached and left to agent-msg's normal
-# wait-for-idle, which fires it the moment the current turn ends.
+# running this script. So the send is detached and left to agent-msg's normal
+# wait-for-idle, which fires it once the pane is actually free.
 set -uo pipefail
 
 AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
@@ -25,14 +25,17 @@ fi
 # off the start of the line, and Claude Code only intercepts a line that begins with "/".
 # Anything else arrives as ordinary message text and does nothing.
 #
-# nohup rather than setsid: setsid is a Linux utility and simply does not exist on macOS,
-# where its absence is silent if stderr is discarded — the send never runs and the caller
-# is told everything is fine.
-#
 # The timeout is generous because it is measuring the caller's own remaining turn, which
 # can legitimately run for many minutes.
-nohup "$AGENT_MSG" send --self --raw --timeout "${SELF_COMPACT_TIMEOUT:-900}" "/compact" \
-    >/dev/null 2>&1 &
-disown 2>/dev/null || true
+"$AGENT_MSG" send --self --raw --detach --timeout "${SELF_COMPACT_TIMEOUT:-900}" "/compact"
 
-echo "compaction queued — /compact will be submitted once this turn ends"
+# What this used to say — "compaction queued — /compact will be submitted once this turn
+# ends" — was an overpromise. In one observed session it was submitted eight minutes and
+# several turns later, because the pane was never idle in between; the agent reasonably
+# concluded the loop was broken. The wait is real, so the message says so, and points at
+# the log where the outcome actually shows up.
+cat <<'EOF'
+compaction requested — /compact goes in when this pane is next idle. Usually that is the
+end of this turn, but it waits behind anything already queued, and it can be minutes.
+Watch it land:  tail -f ~/.claude/.ctx/events.jsonl
+EOF

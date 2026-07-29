@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/joshuajolley/agent-msg/internal/eventlog"
 	"github.com/joshuajolley/agent-msg/internal/format"
 	"github.com/joshuajolley/agent-msg/internal/profile"
 	"github.com/joshuajolley/agent-msg/internal/session"
@@ -60,12 +61,46 @@ type sendContext struct {
 	result      *SendResult
 	usedPaste   bool // true when message was injected via paste-buffer
 	sessions    *session.Store
-	panePID     int // 0 when the pane's pid could not be resolved
-	sessionPID  int // pid owning the registry entry; 0 when there is none
+	panePID     int    // 0 when the pane's pid could not be resolved
+	sessionPID  int    // pid owning the registry entry; 0 when there is none
+	sessionID   string // target's session id, "" when it has no registry entry
+	waited      time.Duration
+}
+
+// recordSend appends one event describing what this send did.
+//
+// Dry runs are skipped: nothing was sent, and a log of things that did not happen is
+// worse than no log. Everything else is recorded, including the failures — especially
+// the failures, since the silent 120-second timeout that swallowed a handoff request is
+// the specific event this log exists to have caught.
+func (sc *sendContext) recordSend(started time.Time, err error) {
+	if sc.opts.DryRun {
+		return
+	}
+	event := eventlog.Event{
+		Kind:          eventlog.KindSend,
+		Outcome:       outcomeOf(err),
+		Session:       sc.sessionID,
+		Target:        sc.opts.Target,
+		PaneState:     sc.result.TargetState.String(),
+		SessionStatus: sc.result.SessionStatus,
+		WaitMS:        sc.waited.Milliseconds(),
+		LatencyMS:     time.Since(started).Milliseconds(),
+		Raw:           sc.opts.Raw,
+		Forced:        sc.opts.Force,
+	}
+	if err != nil {
+		event.Error = err.Error()
+	}
+	eventlog.Append(event)
 }
 
 // Send orchestrates the full message delivery flow.
-func Send(opts SendOptions) (*SendResult, error) {
+//
+// Named returns so the event log can record what actually happened on every path out,
+// including the ones that fail early. A send that vanished without trace is the thing
+// this exists to make impossible.
+func Send(opts SendOptions) (result *SendResult, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
 	defer cancel()
 
@@ -75,6 +110,9 @@ func Send(opts SendOptions) (*SendResult, error) {
 		result:   &SendResult{},
 		sessions: session.NewStore(""),
 	}
+
+	started := time.Now()
+	defer func() { sc.recordSend(started, err) }()
 
 	if err := sc.resolveAndDetect(); err != nil {
 		return nil, err
@@ -165,6 +203,7 @@ func (sc *sendContext) resolveSessionPID() {
 		return
 	}
 	sc.sessionPID = sess.PID
+	sc.sessionID = sess.SessionID
 }
 
 // lookupSession re-reads the registry entry for the target pane, or returns nil when
@@ -185,7 +224,9 @@ func (sc *sendContext) lookupSession() *session.Session {
 
 // waitUntilReady polls until the pane will accept an injected message.
 func (sc *sendContext) waitUntilReady() error {
+	started := time.Now()
 	state, status, err := sc.waitForReady()
+	sc.waited = time.Since(started)
 	sc.result.TargetState = state
 	sc.result.SessionStatus = status
 	return err
@@ -221,12 +262,12 @@ func (sc *sendContext) waitForReady() (profile.State, string, error) {
 
 		// Refusals first, so an ambiguous capture degrades toward declining to inject.
 		if state == profile.StateApproval || state == profile.StateModal {
-			return state, status, fmt.Errorf(
+			return state, status, refusedf(
 				"target %s has a %s prompt open; refusing to inject "+
 					"(the message would be read as the answer)", sc.opts.Target, state)
 		}
 		if sess != nil && sess.Blocked() {
-			return state, status, fmt.Errorf(
+			return state, status, refusedf(
 				"target %s is waiting on input (%s); refusing to inject "+
 					"(the message would be read as the answer)", sc.opts.Target, sess.WaitingFor)
 		}
@@ -247,7 +288,7 @@ func (sc *sendContext) waitForReady() (profile.State, string, error) {
 
 		select {
 		case <-sc.ctx.Done():
-			return state, status, fmt.Errorf(
+			return state, status, timedOutf(
 				"timed out waiting for %s to become idle (pane: %s, session: %s)",
 				sc.opts.Target, state, describeOrUnknown(status))
 		case <-ticker.C:

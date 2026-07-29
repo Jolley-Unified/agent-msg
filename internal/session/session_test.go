@@ -217,6 +217,47 @@ func TestForProcessDeadEntryStopsSearch(t *testing.T) {
 	}
 }
 
+// BySessionID is what lets the hooks stop holding pids. It is also why a resume can no
+// longer land in a foreign pane: the session id is the lookup key, so there is no
+// after-the-fact validation to forget — an id that does not name a live session simply
+// does not resolve.
+func TestBySessionIDFindsTheLiveSession(t *testing.T) {
+	store, dir := newTestStore(t, map[int]bool{5041: true, 37163: true})
+	writeSession(t, dir, "5041.json", busyEntry)
+	writeSession(t, dir, "37163.json", idleEntry)
+
+	sess, err := store.BySessionID("e636a083-0d4f-4da9-abca-007bc422525f")
+	if err != nil {
+		t.Fatalf("BySessionID: %v", err)
+	}
+	if sess.PID != 37163 {
+		t.Errorf("resolved pid %d, want 37163", sess.PID)
+	}
+}
+
+func TestBySessionIDRefusesAnUnknownID(t *testing.T) {
+	store, dir := newTestStore(t, map[int]bool{5041: true})
+	writeSession(t, dir, "5041.json", busyEntry)
+
+	if _, err := store.BySessionID("nobody-here"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("BySessionID for an unknown id = %v, want ErrNoSession", err)
+	}
+	if _, err := store.BySessionID(""); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("BySessionID(\"\") = %v, want ErrNoSession", err)
+	}
+}
+
+// A session whose process has exited must not resolve, or the loop would address a pane
+// that has moved on to something else entirely.
+func TestBySessionIDIgnoresDeadSessions(t *testing.T) {
+	store, dir := newTestStore(t, map[int]bool{5041: false})
+	writeSession(t, dir, "5041.json", busyEntry)
+
+	if _, err := store.BySessionID("1a113cbf-7671-4fa6-a779-cca91afa6ede"); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("BySessionID for a dead session = %v, want ErrNoSession", err)
+	}
+}
+
 func TestProcessAliveOnSelf(t *testing.T) {
 	if !Alive(os.Getpid()) {
 		t.Error("Alive reported the test process as dead")

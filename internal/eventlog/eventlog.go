@@ -79,8 +79,12 @@ type Event struct {
 }
 
 // DefaultPath returns the log's location: beside guard.log, in the directory that already
-// holds the loop's other state.
+// holds the loop's other state. AGENT_MSG_EVENT_LOG overrides it, which is how a test
+// keeps its events out of the real one.
 func DefaultPath() string {
+	if path := os.Getenv("AGENT_MSG_EVENT_LOG"); path != "" {
+		return path
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "events.jsonl"
