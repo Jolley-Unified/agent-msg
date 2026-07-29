@@ -100,12 +100,20 @@ func DefaultDir() string {
 	return filepath.Join(home, ".claude", ".ctx")
 }
 
-// NewStore returns a Store reading from dir. An empty dir means DefaultDir.
-func NewStore(dir string) *Store {
+// NewStore returns a Store reading from dir, resolving liveness against the default
+// session registry. An empty dir means DefaultDir.
+func NewStore(dir string) *Store { return NewStoreWithRegistry(dir, "") }
+
+// NewStoreWithRegistry additionally names the session registry directory.
+//
+// The two travel together: a sidecar is only believed when the registry agrees about it,
+// so pointing one at a fixture directory and leaving the other on the real $HOME produces
+// an answer assembled from two different machines.
+func NewStoreWithRegistry(dir, registryDir string) *Store {
 	if dir == "" {
 		dir = DefaultDir()
 	}
-	registry := session.NewStore("")
+	registry := session.NewStore(registryDir)
 	return &Store{
 		dir:   dir,
 		alive: session.Alive,
@@ -144,12 +152,19 @@ func (s *Store) Resolve(sessionID string, hintPID int) (*Resolution, error) {
 	at := s.now()
 
 	mismatched := false
+	var staleHint *Resolution
 	if hintPID > 0 {
 		res, err := s.read(filepath.Join(s.dir, strconv.Itoa(hintPID)+".json"), at)
 		switch {
-		case err == nil && res.SessionID == sessionID:
+		case err == nil && res.SessionID == sessionID && res.Alive:
 			res.Source = SourcePID
 			return res, nil
+		case err == nil && res.SessionID == sessionID:
+			// Ours, but its process is gone. Taking the shortcut here would return a
+			// dead sidecar while a live one sat unread in the same directory — the
+			// ranking below exists precisely to prefer the live one, and a hint is not
+			// a reason to skip it. Kept as the fallback for when the scan finds nothing.
+			staleHint = res
 		case err == nil:
 			// The pid named a real sidecar owned by somebody else. Recoverable, but
 			// worth carrying forward — this is the hazard, observed.
@@ -179,6 +194,14 @@ func (s *Store) Resolve(sessionID string, hintPID int) (*Resolution, error) {
 		}
 	}
 	if best == nil {
+		// Nothing better exists, so the stale one the hint found is the only account of
+		// this session there is. Returned rather than hidden: the caller declines to act
+		// on it *and* records why, which is the difference between a counted staleness
+		// and an invisible one.
+		if staleHint != nil {
+			staleHint.Source = SourcePID
+			return staleHint, nil
+		}
 		return nil, ErrNoSidecar
 	}
 

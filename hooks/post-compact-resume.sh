@@ -42,9 +42,13 @@ handoff="$HANDOFF_DIR/$session_id.md"
 # it prints "?" and exits successfully, because the statfs call worked. Taking that as the
 # mtime would stamp the literal string "?", which then matches every future handoff and
 # wedges the session at an idle prompt forever.
-handoff_mtime=$(stat -f %m "$handoff" 2>/dev/null)
-[[ "$handoff_mtime" =~ ^[0-9]+$ ]] || handoff_mtime=$(stat -c %Y "$handoff" 2>/dev/null)
-[[ "$handoff_mtime" =~ ^[0-9]+$ ]] || {
+#
+# The version is mtime *and* size, not mtime alone: mtime has one-second resolution, so a
+# handoff rewritten in the same second as the last consumption would read as already
+# consumed and the session would never be resumed.
+handoff_mtime=$(stat -f '%m-%z' "$handoff" 2>/dev/null)
+[[ "$handoff_mtime" =~ ^[0-9]+-[0-9]+$ ]] || handoff_mtime=$(stat -c '%Y-%s' "$handoff" 2>/dev/null)
+[[ "$handoff_mtime" =~ ^[0-9]+-[0-9]+$ ]] || {
     handoff_mtime=""
     log "session=$session_id — cannot stat handoff; consumption will not be stamped"
 }
@@ -78,15 +82,29 @@ else
         log "session=$session_id — no sidecar of our own to address from, not injecting"
         exit 0
     }
-    IFS=$'\t' read -r _ pane_pid _ <<< "$resolved"
+    IFS=$'\t' read -r sidecar pane_pid alive _ <<< "$resolved"
     [[ -n "${pane_pid:-}" ]] || { log "session=$session_id — cannot address own pane"; exit 0; }
+    # Matching session ids is not enough. The sidecar can be this session's own and still
+    # name a pid the OS has since handed to something else, and a resume aimed at a
+    # reissued pid lands in a stranger's pane. The guard makes the same check; this hook
+    # was reading the field and throwing it away.
+    if [[ "$alive" != "true" ]]; then
+        log "session=$session_id — sidecar $sidecar names a pid that is no longer ours, not injecting"
+        exit 0
+    fi
     addressing=(--pid "$pane_pid")
 fi
 
 # Stamped before the send, not after: the send is detached and its outcome is not knowable
 # here, and a resume that goes out twice is worse than one that has to be re-run by hand.
-mkdir -p "$CONSUMED_DIR" 2>/dev/null || true
-[[ -n "$handoff_mtime" ]] && printf '%s\n' "$handoff_mtime" > "$stamp" 2>/dev/null
+# The write is checked. An unwritable stamp turns "exactly once" back into "every time",
+# and the whole point of stamping is that nobody finds that out by watching a session get
+# resumed twice.
+if [[ -n "$handoff_mtime" ]]; then
+    if ! { mkdir -p "$CONSUMED_DIR" && printf '%s\n' "$handoff_mtime" > "$stamp"; } 2>/dev/null; then
+        log "session=$session_id — could not stamp $stamp; this handoff can be consumed again"
+    fi
+fi
 
 # Clearing the guard lets the next threshold crossing arm again, now that this cycle has
 # completed. Leaving it set would suppress the following handoff. It happens here, past

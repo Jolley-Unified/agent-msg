@@ -1,0 +1,207 @@
+// Package eventlog records what the loop actually did, one JSON object per line.
+//
+// The loop's problem was never that it failed — it was that success and failure looked
+// identical from outside. A guard log said "handoff requested" whether or not anything
+// was delivered; a send that timed out after 120 seconds left no trace at all. Answering
+// "did this work?" took a hand-tailed log, a ps, a transcript grep and a scratch session,
+// and one question ("why did that send exit early having done nothing?") could not be
+// answered at all, because nothing recorded what a send did.
+//
+// So: every send appends its outcome, and every guard evaluation appends its decision and
+// the reason for it. Plain JSONL rather than OpenTelemetry — there is no stable Go OTLP
+// file exporter, which removed the only argument spans had over lines you can grep.
+//
+// Writing here must never break the thing being recorded. Every failure is swallowed: a
+// send whose event cannot be written is still a send, and a full disk should degrade
+// observability, not delivery.
+package eventlog
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/joshuajolley/agent-msg/internal/flock"
+)
+
+// Rotation policy. The log is per-turn rather than per-incident — a guard evaluation is
+// recorded on every turn of every session — so it grows with how much work is happening,
+// not with how often the loop fires. Slow, but unbounded, and an append-only file quietly
+// filling a disk is a failure mode the loop did not previously have.
+const (
+	maxBytes = 10 << 20 // rotate at 10 MB
+	keepOld  = 2        // events.jsonl.1, events.jsonl.2 — a ~30 MB ceiling
+)
+
+// Kind distinguishes the two things worth recording.
+type Kind string
+
+const (
+	KindSend  Kind = "send"
+	KindGuard Kind = "guard"
+)
+
+// Event is one line of the log.
+//
+// One flat struct for both kinds rather than a union: the whole point is that a human can
+// grep it and a one-liner can aggregate it, and that is easier when every line has the
+// same shape. Fields that do not apply are omitted rather than zero-filled.
+type Event struct {
+	TS      string `json:"ts"`
+	Kind    Kind   `json:"kind"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	Session string `json:"session,omitempty"`
+
+	// Send fields.
+	Target        string `json:"target,omitempty"`
+	PaneState     string `json:"pane_state,omitempty"`
+	SessionStatus string `json:"session_status,omitempty"`
+	WaitMS        int64  `json:"wait_ms,omitempty"`
+	LatencyMS     int64  `json:"latency_ms,omitempty"`
+	Raw           bool   `json:"raw,omitempty"`
+	Forced        bool   `json:"forced,omitempty"`
+
+	// Guard fields. Alive is a pointer so that "the sidecar's process is gone" is
+	// distinguishable from "this line is not about a sidecar".
+	Pct         int    `json:"pct,omitempty"`
+	Fires       int    `json:"fires,omitempty"`
+	Sidecar     string `json:"sidecar,omitempty"`
+	SidecarAge  int64  `json:"sidecar_age_s,omitempty"`
+	Alive       *bool  `json:"sidecar_alive,omitempty"`
+	Source      string `json:"sidecar_source,omitempty"`
+	Threshold   int    `json:"threshold,omitempty"`
+	HandoffPath string `json:"handoff,omitempty"`
+
+	Error string `json:"error,omitempty"`
+}
+
+// DefaultPath returns the log's location: beside guard.log, in the directory that already
+// holds the loop's other state.
+func DefaultPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "events.jsonl"
+	}
+	return filepath.Join(home, ".claude", ".ctx", "events.jsonl")
+}
+
+// Writer appends events to one file.
+type Writer struct {
+	path     string
+	maxBytes int64
+	keep     int
+}
+
+// New returns a Writer for path. An empty path means DefaultPath.
+func New(path string) *Writer {
+	if path == "" {
+		path = DefaultPath()
+	}
+	return &Writer{path: path, maxBytes: maxBytes, keep: keepOld}
+}
+
+// Append writes one event and returns nothing, on purpose.
+//
+// There is no error to handle: the caller is in the middle of doing the real work, and
+// every sensible response to "the log write failed" is to carry on. Diagnosing a broken
+// log is what AGENT_MSG_EVENTLOG_DEBUG is for.
+func (w *Writer) Append(e Event) {
+	if err := w.append(e); err != nil && os.Getenv("AGENT_MSG_EVENTLOG_DEBUG") != "" {
+		fmt.Fprintf(os.Stderr, "eventlog: %v\n", err)
+	}
+}
+
+func (w *Writer) append(e Event) error {
+	if e.TS == "" {
+		e.TS = time.Now().Format("2006-01-02T15:04:05.000Z07:00")
+	}
+	line, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("marshal event: %w", err)
+	}
+	line = append(line, '\n')
+
+	if err := os.MkdirAll(filepath.Dir(w.path), 0o700); err != nil {
+		return fmt.Errorf("create log dir: %w", err)
+	}
+
+	// One lock covers both the size check and the write, so a rotation cannot happen
+	// between another writer's check and its append — which is how a line ends up in a
+	// file that is being renamed out from under it.
+	lockPath, err := flock.PathFor(w.path)
+	if err != nil {
+		return err
+	}
+	lock, err := flock.Acquire(lockPath, timeoutAfter(lockWait))
+	if err != nil {
+		return fmt.Errorf("lock event log: %w", err)
+	}
+	defer lock.Release()
+
+	if err := w.rotateIfLarge(); err != nil {
+		return err
+	}
+
+	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open event log: %w", err)
+	}
+	defer file.Close()
+	if _, err := file.Write(line); err != nil {
+		return fmt.Errorf("write event: %w", err)
+	}
+	return nil
+}
+
+// lockWait bounds how long an append will wait for another writer. Short on purpose: an
+// event is worth a moment, never worth delaying a send.
+const lockWait = 2 * time.Second
+
+func timeoutAfter(d time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	time.AfterFunc(d, func() { close(done) })
+	return done
+}
+
+// rotateIfLarge shifts the log aside once it exceeds the cap, dropping the oldest file.
+// Called with the lock held.
+func (w *Writer) rotateIfLarge() error {
+	info, err := os.Stat(w.path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stat event log: %w", err)
+	}
+	if info.Size() < w.maxBytes {
+		return nil
+	}
+
+	// Oldest first, so nothing is overwritten before it has been shifted along.
+	oldest := fmt.Sprintf("%s.%d", w.path, w.keep)
+	if err := os.Remove(oldest); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("drop oldest log: %w", err)
+	}
+	for n := w.keep - 1; n >= 1; n-- {
+		from := fmt.Sprintf("%s.%d", w.path, n)
+		to := fmt.Sprintf("%s.%d", w.path, n+1)
+		if err := os.Rename(from, to); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("rotate %s: %w", from, err)
+		}
+	}
+	if err := os.Rename(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("rotate current log: %w", err)
+	}
+	return nil
+}
+
+// Append writes to the default log. The convenience form, for callers with nothing to
+// configure.
+func Append(e Event) { New("").Append(e) }
+
+// Bool is a helper for the Alive field, which is a pointer so absence is distinguishable
+// from false.
+func Bool(b bool) *bool { return &b }

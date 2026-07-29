@@ -1,17 +1,11 @@
 package messenger
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"syscall"
-	"time"
-)
 
-// lockPollInterval is how often a blocked sender retries the lock.
-const lockPollInterval = 200 * time.Millisecond
+	"github.com/joshuajolley/agent-msg/internal/flock"
+)
 
 // targetLock serializes sends to one pane.
 //
@@ -21,60 +15,39 @@ const lockPollInterval = 200 * time.Millisecond
 // clear keystroke lands as an interrupt on whatever turn is running. Nothing about that
 // is theoretical; it is what happens when a Stop hook and a PostCompact hook both wait for
 // the same pane to go idle and then wake up together.
+//
+// The mechanism itself lives in internal/flock, shared with the event log, so the binary
+// has one locking scheme rather than one per caller.
 type targetLock struct {
-	file *os.File
+	held *flock.Lock
 }
 
-// acquireTargetLock blocks until this process holds the lock for target, or ctx expires.
-//
-// The lock is an flock on a file named for the target, so it is held by the kernel against
-// the open descriptor: a sender that crashes mid-send releases it on exit rather than
-// leaving a stale lockfile that blocks the pane forever.
+// acquireTargetLock blocks until this process holds the lock for target, or the deadline
+// fires. A timeout is reported in the sender's terms, because "lock timeout" tells a user
+// nothing about what to do next.
 func acquireTargetLock(target string, deadline <-chan struct{}) (*targetLock, error) {
 	path, err := lockPath(target)
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	held, err := flock.Acquire(path, deadline)
+	if errors.Is(err, flock.ErrTimeout) {
+		return nil, fmt.Errorf("timed out waiting for another agent-msg to finish sending to %s", target)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("open lock for %s: %w", target, err)
+		return nil, err
 	}
-
-	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return &targetLock{file: file}, nil
-		}
-		if err != syscall.EWOULDBLOCK {
-			file.Close()
-			return nil, fmt.Errorf("lock %s: %w", target, err)
-		}
-
-		select {
-		case <-deadline:
-			file.Close()
-			return nil, fmt.Errorf("timed out waiting for another agent-msg to finish sending to %s", target)
-		case <-time.After(lockPollInterval):
-		}
-	}
+	return &targetLock{held: held}, nil
 }
 
 func (l *targetLock) release() {
-	if l == nil || l.file == nil {
+	if l == nil {
 		return
 	}
-	syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	l.file.Close()
+	l.held.Release()
 }
 
-// lockPath names the lock file for a target. The name is hashed because a tmux target
-// contains characters that are awkward in a filename, and the mapping only has to be
-// stable and collision-free, not readable.
+// lockPath names the lock file for a target.
 func lockPath(target string) (string, error) {
-	dir := filepath.Join(os.TempDir(), "agent-msg-locks")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create lock dir: %w", err)
-	}
-	sum := sha256.Sum256([]byte(target))
-	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".lock"), nil
+	return flock.PathFor(target)
 }

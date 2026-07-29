@@ -21,10 +21,11 @@ func newCtxCmd() *cobra.Command {
 
 func newCtxResolveCmd() *cobra.Command {
 	var (
-		sessionID string
-		pid       int
-		dir       string
-		asJSON    bool
+		sessionID   string
+		pid         int
+		dir         string
+		registryDir string
+		asJSON      bool
 	)
 
 	cmd := &cobra.Command{
@@ -54,7 +55,7 @@ that has not rendered a statusline yet.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			res, err := sidecar.NewStore(dir).Resolve(sessionID, pid)
+			res, err := sidecar.NewStoreWithRegistry(dir, registryDir).Resolve(sessionID, pid)
 			if errors.Is(err, sidecar.ErrNoSidecar) {
 				return fmt.Errorf("%w: session %s", ErrNotFound, sessionID)
 			}
@@ -87,6 +88,7 @@ that has not rendered a statusline yet.`,
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "session the sidecar must belong to (required)")
 	cmd.Flags().IntVar(&pid, "pid", 0, "pid to try first; a hint, not an authority")
 	cmd.Flags().StringVar(&dir, "dir", "", "sidecar directory (default ~/.claude/.ctx)")
+	cmd.Flags().StringVar(&registryDir, "sessions-dir", "", "session registry directory (default ~/.claude/sessions); travels with --dir")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit one JSON object instead of a TSV line")
 	_ = cmd.MarkFlagRequired("session-id")
 

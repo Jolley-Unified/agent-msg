@@ -262,6 +262,18 @@ printf 'a second handoff, later in the same session\n' > "$CASE/home/.claude/han
 run_hook "$HOOKS/post-compact-resume.sh" "$SID"
 check "a fresh handoff is consumed again" "$(sends 2)" "2"
 
+# Matching session ids does not make a pid ours. The resume hook was reading the liveness
+# field and discarding it, so a reissued pid still got a resume aimed at it — the foreign
+# pane injection this end-state exists to prevent, surviving inside the fix for it.
+new_case "resume: will not inject at a pid the registry no longer says is ours"
+sidecar "$$" "$SID" 20 5
+registry "$$" "$OTHER"
+printf 'handoff body\n' > "$CASE/home/.claude/handoffs/$SID.md"
+run_hook "$HOOKS/post-compact-resume.sh" "$SID"
+check "no send" "$(sends 0)" "0"
+check "handoff left for a run that can address itself" \
+    "$([[ -e "$CASE/home/.claude/handoffs/.consumed/$SID" ]] && echo yes || echo no)" "no"
+
 new_case "resume: will not inject when no sidecar of ours can be found"
 sidecar "$$" "$OTHER" 20 5
 printf 'handoff body\n' > "$CASE/home/.claude/handoffs/$SID.md"

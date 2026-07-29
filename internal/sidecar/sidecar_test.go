@@ -232,6 +232,43 @@ func TestResolveRecoversFromMismatchedHint(t *testing.T) {
 	}
 }
 
+// The hint is a shortcut past the directory scan, and a shortcut that returns a dead
+// sidecar while a live one sits unread in the same directory is worse than no shortcut.
+// Ranking is the rule; the hint only skips it when it lands on something current.
+func TestResolveDoesNotShortCircuitOnAStaleHint(t *testing.T) {
+	dir := t.TempDir()
+	const sess = "s-stale-hint"
+	writeSidecar(t, dir, 5000, sess, 44, 18*time.Hour) // the hint, ours, process gone
+	live := writeSidecar(t, dir, 6000, sess, 17, 10*time.Second)
+
+	res, err := testStore(dir, owns(sess, 6000)).Resolve(sess, 5000)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if res.Path != live {
+		t.Fatalf("resolved %s, want the live %s — the hint skipped the ranking", res.Path, live)
+	}
+	if res.UsedPercentage != 17 {
+		t.Errorf("used_percentage = %v, want 17", res.UsedPercentage)
+	}
+}
+
+// ...but when the stale hint is all there is, it is still the only account of this
+// session, and the caller needs it in order to say *why* it is standing down.
+func TestResolveReturnsAStaleHintWhenNothingBetterExists(t *testing.T) {
+	dir := t.TempDir()
+	const sess = "s-only-stale"
+	only := writeSidecar(t, dir, 5000, sess, 44, 18*time.Hour)
+
+	res, err := testStore(dir, nil).Resolve(sess, 5000)
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if res.Path != only || res.Alive {
+		t.Fatalf("got %s alive=%v, want %s reported as not running", res.Path, res.Alive, only)
+	}
+}
+
 func TestResolveUsesHintWhenItAgrees(t *testing.T) {
 	dir := t.TempDir()
 	mine := writeSidecar(t, dir, 5150, "my-session", 34, 20*time.Second)
