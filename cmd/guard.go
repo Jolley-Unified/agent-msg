@@ -177,18 +177,20 @@ func (g *guardRun) run() {
 		return
 	}
 
+	// A dry run decides and records, and changes nothing — so it can be pointed at a live
+	// session to see what the guard would do without arming a cycle that never happens.
+	if g.dryRun {
+		event.Outcome = "fired-dry-run"
+		eventlog.Append(event)
+		return
+	}
+
 	// State is written before the send, and that ordering is deliberate: a request that
 	// went out unrecorded would be asked again on the next turn, which is the loop this
 	// whole state machine exists to prevent. The reverse mistake — recording an ask that
 	// never went out — is now visible, because the send records its own outcome.
 	if err := guard.SaveState(statePath, guard.State{LastFired: time.Now(), Pct: int(res.UsedPercentage)}); err != nil {
 		event.Error = err.Error()
-	}
-
-	if g.dryRun {
-		event.Outcome = "fired-dry-run"
-		eventlog.Append(event)
-		return
 	}
 	if err := g.request(sessionID, handoff); err != nil {
 		event.Error = err.Error()

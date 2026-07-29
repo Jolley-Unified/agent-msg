@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/sidecar"
 	"github.com/spf13/cobra"
@@ -16,6 +17,69 @@ func newCtxCmd() *cobra.Command {
 		Short: "Inspect the context sidecars the statusline writes",
 	}
 	cmd.AddCommand(newCtxResolveCmd())
+	cmd.AddCommand(newCtxReapCmd())
+	return cmd
+}
+
+func newCtxReapCmd() *cobra.Command {
+	var (
+		dir        string
+		handoffDir string
+		apply      bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "reap",
+		Short: "Remove sidecars whose processes are gone",
+		Long: `Clear out ~/.claude/.ctx: sidecars for processes that have exited, temp files left
+behind when the statusline died mid-write, and consumption stamps whose handoff is gone.
+
+Two thirds of that directory is usually garbage, and it never shrinks — which is not
+merely untidy: the more stale sidecars accumulate, the likelier a lookup lands on one.
+
+Prints what it would remove and changes nothing unless --apply is given. This deletes
+files, unattended, from a directory keyed on process ids that the OS reuses, so it is
+deliberately conservative: nothing younger than an hour is touched, a file is only a
+candidate if its pid is genuinely not running, and a sidecar is kept if any live session
+still claims its session id.`,
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			now := time.Now()
+			out := cmd.OutOrStdout()
+
+			plan, err := sidecar.NewStore(dir).Reap(now)
+			if err != nil {
+				return err
+			}
+			if handoffDir == "" {
+				handoffDir = defaultHandoffDir()
+			}
+			stamps, err := sidecar.ReapStamps(handoffDir, now)
+			if err != nil {
+				return err
+			}
+			plan.Remove = append(plan.Remove, stamps.Remove...)
+			plan.Kept += stamps.Kept
+
+			for _, c := range plan.Remove {
+				fmt.Fprintf(out, "%s\t%s\n", c.Path, c.Reason)
+			}
+			if !apply {
+				fmt.Fprintf(out, "\n%d to remove, %d kept (dry run — pass --apply)\n",
+					len(plan.Remove), plan.Kept)
+				return nil
+			}
+			removed, err := plan.Apply()
+			fmt.Fprintf(out, "\n%d removed, %d kept\n", removed, plan.Kept)
+			return err
+		},
+	}
+
+	cmd.Flags().StringVar(&dir, "dir", "", "sidecar directory (default ~/.claude/.ctx)")
+	cmd.Flags().StringVar(&handoffDir, "handoff-dir", "", "handoff directory (default ~/.claude/handoffs)")
+	cmd.Flags().BoolVar(&apply, "apply", false, "actually remove the files")
+
 	return cmd
 }
 
