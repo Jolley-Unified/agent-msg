@@ -85,7 +85,7 @@ func VerifyPasteDelivered(capture CaptureFunc, expectedText string, p profile.TU
 // Polls up to 3 times at 500ms intervals.
 func VerifyDelivered(capture CaptureFunc, messageText string, p profile.TUIProfile) (bool, error) {
 	const (
-		maxAttempts = 3
+		maxAttempts  = 3
 		pollInterval = 500 * time.Millisecond
 	)
 

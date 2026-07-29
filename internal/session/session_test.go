@@ -218,10 +218,10 @@ func TestForProcessDeadEntryStopsSearch(t *testing.T) {
 }
 
 func TestProcessAliveOnSelf(t *testing.T) {
-	if !processAlive(os.Getpid()) {
-		t.Error("processAlive reported the test process as dead")
+	if !Alive(os.Getpid()) {
+		t.Error("Alive reported the test process as dead")
 	}
-	if processAlive(-1) {
-		t.Error("processAlive accepted a negative pid")
+	if Alive(-1) {
+		t.Error("Alive accepted a negative pid")
 	}
 }

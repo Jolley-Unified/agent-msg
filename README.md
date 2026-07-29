@@ -150,7 +150,22 @@ it notices the threshold, writes down what it knows, compacts, and resumes from 
 | `statusline.sh` addition | Publishes context % to `~/.claude/.ctx/<pid>.json`. Claude Code pushes that number to the status line and nowhere else. |
 | `hooks/ctx-guard.sh` (Stop) | Past the threshold, asks the agent to write a handoff and run `self-compact`. |
 | `bin/self-compact` | Argless. Defers a `--raw` `/compact` until the current turn ends. |
-| `hooks/post-compact-resume.sh` (PostCompact) | Hands the handoff back and restarts the work. `Stop` does not fire after a compaction, and a compacted session sits idle rather than resuming. |
+| `hooks/post-compact-resume.sh` (PostCompact) | Hands the handoff back and restarts the work. `Stop` does not fire after a compaction, and a compacted session sits idle rather than resuming. Consumes each handoff once. |
+| `agent-msg ctx resolve` | Answers "which sidecar is this session's?" for both hooks. |
+
+**Which sidecar is mine?** is a real question, not a lookup. The file is named after the claude
+pid, pids get recycled, and a resumed session leaves its old sidecar behind — around two thirds
+of `~/.claude/.ctx` belongs to processes that have exited. So the session id Claude Code hands
+the hook on stdin is the authority: a sidecar naming a different session is rejected rather than
+read, and where several claim the session, the live and most recent one wins instead of whichever
+the directory listed first. "Live" is not `kill -0` — macOS reissues pids within hours while
+sidecars outlive their writers by days, so a stale file's pid comes back around and reads as
+alive. It means the pid is running *and* Claude Code's session registry agrees that pid still
+belongs to this session. The hooks record which file they used, how old it was, and whether its
+process still exists, so a bad read is counted rather than silent.
+
+A handoff is consumed exactly once, stamped by its own mtime under `handoffs/.consumed/`. Without
+that, a later *manual* `/compact` re-injected a resume against a handoff that could be days old.
 
 Configuration, via the environment of the `claude` process:
 
@@ -163,8 +178,12 @@ Configuration, via the environment of the `claude` process:
 
 Two things to know before turning it on:
 
-- **Hook settings are read once, at session start.** Editing `settings.json` in a running
-  session has no effect — the old command keeps firing. Rolling this out means restarting sessions.
+- **Hook settings are live-loaded, not read once at session start.** *(This corrects the
+  opposite claim, which was recorded here as established fact.)* Hooks written to `settings.json`
+  at 10:53:46 on 2026-07-28 first fired 13 seconds later, in sessions that had been running for
+  between 33 minutes and 18 hours, none of them restarted. **There is no "it only affects new
+  work" window**: editing a hook script changes behaviour in every running session immediately,
+  so rolling one out is a live change to the whole fleet and wants to be treated as one.
 - **The resumed agent needs to be able to read its handoff without a prompt**, so run
   sessions that use this with `--dangerously-skip-permissions` (`clauded`). Otherwise the
   resume stalls on a permission dialog and waits for a human, which defeats the point.
@@ -174,6 +193,9 @@ Two things to know before turning it on:
 ```bash
 # Unit tests
 go test ./... -v
+
+# The hooks, hermetically: own HOME, own sidecar dir, sends recorded not injected
+./scripts/hook-test.sh
 
 # Full test suite (unit + integration)
 ./scripts/test.sh

@@ -6,6 +6,10 @@
 # reads and some arithmetic, no network and no subprocess fan-out. Every exit is 0 —
 # a broken guard must never break the turn it is observing.
 #
+# Which sidecar to believe is `agent-msg ctx resolve`'s job, not this script's. It is one
+# process start in place of a jq read and a glob across the whole directory, and it is the
+# only thing that validates the sidecar against the session id Claude Code supplied.
+#
 # It does not compact anything itself. Writing a useful handoff is a judgement call only
 # the agent can make, so the guard's whole job is to inject the instruction; the agent
 # writes the document and calls self-compact.
@@ -34,29 +38,46 @@ LOG="${AGENT_MSG_CTX_LOG:-$HOME/.claude/.ctx/guard.log}"
 log() { printf '%s %s\n' "$(date +%FT%T)" "$*" >> "$LOG" 2>/dev/null || true; }
 
 input=$(cat 2>/dev/null || true)
-session_id=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
 
-# The sidecar is written by statusline.sh keyed on the claude pid, which is this hook's
-# parent. Falling back to a scan by session_id covers the case where the hook is invoked
-# through a wrapper and $PPID is something else.
-sidecar="$CTX_DIR/$PPID.json"
-if [[ ! -f "$sidecar" && -n "$session_id" ]]; then
-    sidecar=$(grep -ls "\"session_id\":\"$session_id\"" "$CTX_DIR"/*.json 2>/dev/null | head -1)
+# Claude Code hands the hook the session id it is running for. That is the identity, and
+# the only one: this used to be read back out of whichever sidecar a pid lookup found,
+# which meant a stale or recycled pid could make one session's Stop hook adopt another
+# session's name — and spend its cooldown and its fire budget.
+sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
+[[ -n "$sid" ]] || exit 0
+
+AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
+if [[ -z "$AGENT_MSG" ]]; then
+    log "session=$sid — agent-msg not on PATH, cannot evaluate"
+    exit 0
 fi
-[[ -f "${sidecar:-}" ]] || exit 0
 
-# read splits on tabs under the default IFS, so @tsv feeds it directly.
-read -r pct sid pane_pid < <(jq -r '[(.used_percentage // 0), (.session_id // ""), (.pid // 0)] | @tsv' \
-    "$sidecar" 2>/dev/null)
-[[ -n "${pct:-}" ]] || exit 0
+# `ctx resolve` validates the sidecar against the session id above, prefers a live and
+# recent one over glob order, and reports what it settled on. Exit 3 means this session
+# has no sidecar at all, which is ordinary and silent; anything else is a real fault and
+# says so on stderr.
+resolved=$("$AGENT_MSG" ctx resolve --session-id "$sid" --pid "$PPID" 2>/dev/null)
+rc=$?
+if (( rc != 0 )); then
+    (( rc == 3 )) || log "session=$sid — ctx resolve failed (exit $rc)"
+    exit 0
+fi
+IFS=$'\t' read -r sidecar pane_pid alive age pct_int source <<< "$resolved"
+[[ -n "${pct_int:-}" ]] || exit 0
 
-# Integer compare; the sidecar carries a float.
-pct_int=${pct%%.*}
-pct_int=${pct_int:-0}
+# Where the sidecar came from, how stale it is, and whether its process still exists —
+# recorded on every decision below, so a bad read is counted instead of invisible.
+provenance="sidecar=$sidecar age=${age}s alive=$alive source=$source"
+
 (( pct_int >= THRESHOLD )) || exit 0
 
-[[ -n "${sid:-}" ]] || sid="$session_id"
-[[ -n "$sid" ]] || exit 0
+# A sidecar whose process has exited describes a session that has stopped moving. This
+# session plainly has not — it is running this hook — so the percentage belongs to a
+# previous incarnation and firing on it would be firing on fiction.
+if [[ "$alive" != "true" ]]; then
+    log "session=$sid pct=$pct_int $provenance — sidecar's process is gone, not firing"
+    exit 0
+fi
 
 guard="$CTX_DIR/$sid.guard"
 now=$(date +%s)
@@ -76,7 +97,7 @@ fi
 # the context does not drop, and the next turn fires it again — a compaction loop that
 # burns tokens and throws away context each time round.
 if (( fires >= MAX_FIRES && pct_int >= last_pct )); then
-    log "session=$sid pct=$pct_int fires=$fires — not helping, standing down"
+    log "session=$sid pct=$pct_int fires=$fires $provenance — not helping, standing down"
     exit 0
 fi
 
@@ -89,15 +110,9 @@ printf '%s %s %s\n' "$now" "$pct_int" "$((fires + 1))" > "$guard" 2>/dev/null ||
 # so the message is written to read correctly as a single run of text.
 message="[context guard] This session is at ${pct_int}% of its context window, so hand off to yourself before continuing. Step 1: write a handoff document to ${handoff}, addressed to a version of you that has lost this conversation entirely — what the task is, what you have established, what you were in the middle of, which files and commands matter, and what the next concrete step is; prefer specifics (file paths, exact commands, decisions already made and why) over summary. Step 2: run the command 'self-compact'. Step 3: after compaction you will be handed ${handoff} and asked to pick up from it. Do this now, before starting any new work."
 
-AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
-if [[ -z "$AGENT_MSG" ]]; then
-    log "session=$sid pct=$pct_int — agent-msg not on PATH, cannot inject"
-    exit 0
-fi
-
 # The hook runs as a child of the claude process, so it inherits $TMUX_PANE and --self
-# names the right pane. --pid covers the case where it doesn't, using the pid the sidecar
-# recorded.
+# names the right pane. --pid covers the case where it doesn't, using the pid from the
+# sidecar that was just validated as this session's.
 if [[ -n "${TMUX_PANE:-}" ]]; then
     addressing=(--self)
 else
@@ -110,5 +125,5 @@ fi
 nohup "$AGENT_MSG" send "${addressing[@]}" --raw --timeout 120 "$message" >/dev/null 2>&1 &
 disown 2>/dev/null || true
 
-log "session=$sid pct=$pct_int fires=$((fires + 1)) — handoff requested"
+log "session=$sid pct=$pct_int fires=$((fires + 1)) $provenance — handoff requested"
 exit 0

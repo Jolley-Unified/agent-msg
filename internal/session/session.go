@@ -107,7 +107,7 @@ func NewStore(dir string) *Store {
 	if dir == "" {
 		dir = DefaultDir()
 	}
-	return &Store{dir: dir, alive: processAlive}
+	return &Store{dir: dir, alive: Alive}
 }
 
 // sessionFilePattern matches the registry's <pid>.json naming, mirroring the same
@@ -167,9 +167,12 @@ func (s *Store) All() ([]*Session, error) {
 	return sessions, nil
 }
 
-// processAlive reports whether a process exists. Signal 0 performs the permission and
+// Alive reports whether a process exists. Signal 0 performs the permission and
 // existence checks without delivering anything.
-func processAlive(pid int) bool {
+//
+// Exported because sidecar resolution asks the same question, and two liveness checks
+// that could disagree is worse than one shared answer.
+func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}

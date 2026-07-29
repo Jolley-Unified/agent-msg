@@ -2,13 +2,19 @@ BINARY := agent-msg
 MODULE := github.com/joshuajolley/agent-msg
 BINDIR := $(shell if [ -n "$$GOPATH" ]; then echo "$$GOPATH/bin"; else echo "$$HOME/go/bin"; fi)
 
-.PHONY: build test live-test install clean
+.PHONY: build test hook-test live-test install clean
 
 build:
 	go build -o $(BINARY) .
 
-test:
+test: hook-test
 	go test ./... -v -count=1
+
+# The hooks are where the identity bugs lived, and none of them is reachable from Go.
+# Hermetic: its own HOME, its own sidecar directory, and a shim that records sends rather
+# than injecting them — so it is cheap enough to sit inside `make test`, unlike live-test.
+hook-test: build
+	./scripts/hook-test.sh
 
 # Drives a real Claude Code session. Costs tokens, so it stays out of `make test`.
 # Hands the harness the binary `build` just produced rather than letting it compile its own.
