@@ -51,3 +51,32 @@ func (l *targetLock) release() {
 func lockPath(target string) (string, error) {
 	return flock.PathFor(target)
 }
+
+// SendInFlight reports whether a send already owns this pane.
+//
+// Exported so the guard can ask without knowing how a send names its lock. It used to
+// derive the key itself, which meant the guard's "a request is already outstanding"
+// suppression depended on computing a byte-identical path to this package's private
+// convention — and would have failed silently, as "no send in flight" forever, the first
+// time that convention changed.
+//
+// The lock is taken before the readiness wait, so it is held for a send's entire life
+// including the whole wait-for-idle. That makes it a precise signal rather than a
+// narrow window: a queued send waiting out 900 seconds still reads as in flight.
+func SendInFlight(target string) (bool, error) {
+	path, err := lockPath(target)
+	if err != nil {
+		return false, err
+	}
+	lock, free, err := flock.TryAcquire(path)
+	if err != nil {
+		return false, err
+	}
+	if !free {
+		return true, nil
+	}
+	// Held for an instant only: keeping it would deadlock the very send the caller is
+	// about to start.
+	lock.Release()
+	return false, nil
+}

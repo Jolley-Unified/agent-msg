@@ -8,7 +8,7 @@
 #
 # Nothing here touches the real ~/.claude or tmux. Each case gets its own HOME, and
 # `agent-msg send` is a shim that records its arguments instead of injecting anything;
-# `agent-msg ctx resolve` runs for real, against the case's own sidecar directory.
+# `agent-msg guard` runs for real, against the case's own sidecar and registry directories.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,13 +21,14 @@ if [[ ! -x "$REAL_BIN" ]]; then
     exit 1
 fi
 
-# The hooks inherit TMUX_PANE from the claude process in real life and use it to address
-# themselves with --self. Here it must be absent, so the --pid path — the one that has to
-# validate whose sidecar it read — is the path under test.
+# post-compact-resume.sh addresses itself with --self when TMUX_PANE is set. Unsetting it
+# puts the --session-id path under test instead, which is the one worth exercising: it is
+# what replaced the unvalidated pid lookup that could inject into a stranger's pane.
+# (ctx-guard.sh no longer reads TMUX_PANE at all — it passes --pid and lets the binary
+# address the send by session id.)
 unset TMUX_PANE
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/agent-msg-hook-test.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
 
 passed=0
 failed=0
@@ -276,6 +277,8 @@ check "one send" "$(sends 1)" "1"
 # cover is pinned in Go — see TestBySessionID* in internal/session.
 check "addressed by session id, not a pid" \
     "$(grep -c -- "--session-id $SID" "$CASE/sends")" "1"
+check "the resume is recorded in the shared log" \
+    "$(grep -c '"outcome":"resume-requested"' "$CASE/events.jsonl")" "1"
 check "consumption stamped" \
     "$([[ -s "$CASE/home/.claude/handoffs/.consumed/$SID" ]] && echo yes || echo no)" "yes"
 check "guard cleared" \
@@ -288,7 +291,11 @@ run_hook "$HOOKS/post-compact-resume.sh" "$SID"
 check "second compaction does not re-inject" "$(sends 0)" "1"
 check "and does not clear the live guard file" \
     "$([[ -f "$CASE/home/.claude/.ctx/$SID.guard" ]] && echo yes || echo no)" "yes"
-if logged "already consumed"; then ok "said why it declined"; else bad "declined silently"; fi
+if evented '"kind":"resume"' && evented '"outcome":"already-consumed"' && evented '"reason":"'; then
+    ok "said why it declined, in the same log as everything else"
+else
+    bad "declined without a resume event: $(cat "$CASE/events.jsonl")"
+fi
 
 # A rewritten handoff is a new handoff — the mtime is the version.
 sleep 1

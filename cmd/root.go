@@ -35,6 +35,7 @@ and verifies delivery.`,
 	rootCmd.AddCommand(newListCmd())
 	rootCmd.AddCommand(newCtxCmd())
 	rootCmd.AddCommand(newGuardCmd())
+	rootCmd.AddCommand(newEventCmd())
 
 	// Make send the default: if no subcommand is given, run send.
 	rootCmd.RunE = sendCmd.RunE

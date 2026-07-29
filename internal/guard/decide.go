@@ -26,6 +26,12 @@ const (
 	OutcomeOutstanding    = "suppressed-request-outstanding"
 	OutcomeCompacting     = "suppressed-compaction-pending"
 	OutcomeCooldown       = "suppressed-cooldown"
+
+	// Recorded by the command rather than by Decide, but members of the same set: the
+	// log is meant to be aggregated by a one-liner, and that only works if every value
+	// it can hold is declared in one place.
+	OutcomeNoSidecar = "no-sidecar"
+	OutcomeDryRun    = "fired-dry-run"
 )
 
 // Inputs is everything the decision depends on, gathered by the caller.
@@ -100,21 +106,20 @@ func Decide(in Inputs) Decision {
 		// one: the handoff appearing is the difference, and it buys a much longer wait.
 		// Both are bounded, because a cycle that never completes must not wedge the
 		// guard permanently.
-		if !in.HandoffWritten.IsZero() && in.HandoffWritten.After(in.LastFired) {
-			if waited < in.ComplianceTTL {
-				return Decision{Outcome: OutcomeCompacting,
-					Reason: "handoff written; waiting for the compaction it was written for"}
-			}
-		} else if waited < in.RequestTTL {
+		complying := !in.HandoffWritten.IsZero() && in.HandoffWritten.After(in.LastFired)
+
+		switch {
+		case complying && waited < in.ComplianceTTL:
+			return Decision{Outcome: OutcomeCompacting,
+				Reason: "handoff written; waiting for the compaction it was written for"}
+		case !complying && waited < in.RequestTTL:
 			return Decision{Outcome: OutcomeOutstanding,
 				Reason: "already asked; no handoff written yet"}
+		case waited < in.Cooldown:
+			// A floor under the re-ask rate once the request lifecycle has lapsed: two
+			// crossings in quick succession are still two asks.
+			return Decision{Outcome: OutcomeCooldown, Reason: "within the cooldown window"}
 		}
-	}
-
-	// A floor under the re-ask rate, independent of the request lifecycle: two
-	// crossings in quick succession after a completed cycle are still two asks.
-	if !in.LastFired.IsZero() && in.Now.Sub(in.LastFired) < in.Cooldown {
-		return Decision{Outcome: OutcomeCooldown, Reason: "within the cooldown window"}
 	}
 
 	return Decision{Fire: true, Outcome: OutcomeFired,

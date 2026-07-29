@@ -152,7 +152,6 @@ func (s *Store) Resolve(sessionID string, hintPID int) (*Resolution, error) {
 	at := s.now()
 
 	mismatched := false
-	var staleHint *Resolution
 	if hintPID > 0 {
 		res, err := s.read(filepath.Join(s.dir, strconv.Itoa(hintPID)+".json"), at)
 		switch {
@@ -161,10 +160,9 @@ func (s *Store) Resolve(sessionID string, hintPID int) (*Resolution, error) {
 			return res, nil
 		case err == nil && res.SessionID == sessionID:
 			// Ours, but its process is gone. Taking the shortcut here would return a
-			// dead sidecar while a live one sat unread in the same directory — the
-			// ranking below exists precisely to prefer the live one, and a hint is not
-			// a reason to skip it. Kept as the fallback for when the scan finds nothing.
-			staleHint = res
+			// dead sidecar while a live one sat unread in the same directory, so fall
+			// through to the ranking — which walks this same file again and will return
+			// it anyway if nothing better exists.
 		case err == nil:
 			// The pid named a real sidecar owned by somebody else. Recoverable, but
 			// worth carrying forward — this is the hazard, observed.
@@ -194,14 +192,6 @@ func (s *Store) Resolve(sessionID string, hintPID int) (*Resolution, error) {
 		}
 	}
 	if best == nil {
-		// Nothing better exists, so the stale one the hint found is the only account of
-		// this session there is. Returned rather than hidden: the caller declines to act
-		// on it *and* records why, which is the difference between a counted staleness
-		// and an invisible one.
-		if staleHint != nil {
-			staleHint.Source = SourcePID
-			return staleHint, nil
-		}
 		return nil, ErrNoSidecar
 	}
 

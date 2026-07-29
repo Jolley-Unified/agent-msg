@@ -17,6 +17,7 @@
 package eventlog
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/flock"
+	"github.com/joshuajolley/agent-msg/internal/sidecar"
 )
 
 // Rotation policy. The log is per-turn rather than per-incident — a guard evaluation is
@@ -35,12 +37,18 @@ const (
 	keepOld  = 2        // events.jsonl.1, events.jsonl.2 — a ~30 MB ceiling
 )
 
-// Kind distinguishes the two things worth recording.
+// Kind distinguishes what produced a line.
 type Kind string
 
 const (
 	KindSend  Kind = "send"
 	KindGuard Kind = "guard"
+
+	// KindResume is written by the PostCompact hook, through `agent-msg event`. It is
+	// the far end of the same cycle the guard opens, and it lived in a separate prose
+	// log until the split made "did the resume fire, and why not?" unanswerable from
+	// the file self-compact tells the agent to watch.
+	KindResume Kind = "resume"
 )
 
 // Event is one line of the log.
@@ -67,7 +75,6 @@ type Event struct {
 	// Guard fields. Alive is a pointer so that "the sidecar's process is gone" is
 	// distinguishable from "this line is not about a sidecar".
 	Pct         int    `json:"pct,omitempty"`
-	Fires       int    `json:"fires,omitempty"`
 	Sidecar     string `json:"sidecar,omitempty"`
 	SidecarAge  int64  `json:"sidecar_age_s,omitempty"`
 	Alive       *bool  `json:"sidecar_alive,omitempty"`
@@ -85,11 +92,7 @@ func DefaultPath() string {
 	if path := os.Getenv("AGENT_MSG_EVENT_LOG"); path != "" {
 		return path
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "events.jsonl"
-	}
-	return filepath.Join(home, ".claude", ".ctx", "events.jsonl")
+	return filepath.Join(sidecar.DefaultDir(), "events.jsonl")
 }
 
 // Writer appends events to one file.
@@ -139,7 +142,9 @@ func (w *Writer) append(e Event) error {
 	if err != nil {
 		return err
 	}
-	lock, err := flock.Acquire(lockPath, timeoutAfter(lockWait))
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	lock, err := flock.Acquire(lockPath, ctx.Done())
 	if err != nil {
 		return fmt.Errorf("lock event log: %w", err)
 	}
@@ -163,12 +168,6 @@ func (w *Writer) append(e Event) error {
 // lockWait bounds how long an append will wait for another writer. Short on purpose: an
 // event is worth a moment, never worth delaying a send.
 const lockWait = 2 * time.Second
-
-func timeoutAfter(d time.Duration) <-chan struct{} {
-	done := make(chan struct{})
-	time.AfterFunc(d, func() { close(done) })
-	return done
-}
 
 // rotateIfLarge shifts the log aside once it exceeds the cap, dropping the oldest file.
 // Called with the lock held.

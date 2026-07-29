@@ -158,13 +158,9 @@ func (sc *sendContext) resolveAndDetect() error {
 		return err
 	}
 
-	capture, err := tmux.CapturePaneContent(sc.opts.Target)
+	prof, err := sc.detectWithRetry()
 	if err != nil {
-		return fmt.Errorf("capture pane: %w", err)
-	}
-	prof := profile.NewRegistry().Detect(capture)
-	if prof == nil {
-		return fmt.Errorf("target %s: unknown TUI type (not Claude Code, Codex, etc.)", sc.opts.Target)
+		return err
 	}
 
 	sc.prof = prof
@@ -185,6 +181,44 @@ func (sc *sendContext) resolveAndDetect() error {
 	}
 	sc.resolveSessionPID()
 	return nil
+}
+
+// detectWithRetry identifies the TUI, giving a pane that is mid-render another look.
+//
+// Detection used to be one-shot: a single capture, and an unrecognisable frame killed the
+// send outright. That is the wrong shape for something holding a deadline — a send with
+// 900 seconds of budget got the pane exactly one frame to look like itself, and a busy
+// pane repainting is precisely when it might not.
+//
+// The retry window is short rather than the full deadline, because the two failures need
+// different answers. A pane mid-repaint resolves in well under a second; a pane that is
+// genuinely not running an agent will never resolve, and making that case wait out a
+// 900-second budget before saying so would be worse than the bug.
+func (sc *sendContext) detectWithRetry() (profile.TUIProfile, error) {
+	const detectGrace = 3 * time.Second
+
+	deadline := time.Now().Add(detectGrace)
+	registry := profile.NewRegistry()
+	for attempt := 1; ; attempt++ {
+		capture, err := tmux.CapturePaneContent(sc.opts.Target)
+		if err != nil {
+			return nil, fmt.Errorf("capture pane: %w", err)
+		}
+		if prof := registry.Detect(capture); prof != nil {
+			if attempt > 1 {
+				logVerbose(sc.opts.Verbose, "detected TUI on attempt %d", attempt)
+			}
+			return prof, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("target %s: unknown TUI type (not Claude Code, Codex, etc.)", sc.opts.Target)
+		}
+		select {
+		case <-sc.ctx.Done():
+			return nil, timedOutf("target %s: gave up identifying the TUI before the deadline", sc.opts.Target)
+		case <-time.After(readyPollInterval):
+		}
+	}
 }
 
 // resolveSessionPID finds which pid owns the target pane's registry entry, once.

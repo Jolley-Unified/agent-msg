@@ -55,14 +55,23 @@ func (s *Store) Reap(now time.Time) (*Plan, error) {
 		return nil, fmt.Errorf("read sidecar dir: %w", err)
 	}
 
-	// Which session ids are currently spoken for by a live sidecar. Built first, because
-	// a candidate is only safe to remove if nothing live is still using its identity.
+	// Read each sidecar once. Every read costs the file, a registry lookup and two
+	// liveness syscalls, so doing it once here and once in the loop below doubled all of
+	// it — 150 reads where 75 would do, on a directory whose whole problem is its size.
+	resolved := make(map[string]*Resolution, len(entries))
+	// Which session ids are currently spoken for by a live sidecar: a candidate is only
+	// safe to remove if nothing live is still using its identity.
 	live := map[string]bool{}
 	for _, entry := range entries {
 		if !sidecarFilePattern.MatchString(entry.Name()) {
 			continue
 		}
-		if res, err := s.read(filepath.Join(s.dir, entry.Name()), now); err == nil && res.Alive {
+		res, err := s.read(filepath.Join(s.dir, entry.Name()), now)
+		if err != nil {
+			continue
+		}
+		resolved[entry.Name()] = res
+		if res.Alive {
 			live[res.SessionID] = true
 		}
 	}
@@ -93,8 +102,8 @@ func (s *Store) Reap(now time.Time) (*Plan, error) {
 			continue
 		}
 
-		res, err := s.read(path, now)
-		if err != nil {
+		res, ok := resolved[name]
+		if !ok {
 			// Unreadable and old: nothing can ever be resolved from it.
 			plan.Remove = append(plan.Remove, Candidate{path, "unreadable sidecar"})
 			continue

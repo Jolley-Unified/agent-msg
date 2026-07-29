@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/eventlog"
-	"github.com/joshuajolley/agent-msg/internal/flock"
 	"github.com/joshuajolley/agent-msg/internal/guard"
+	"github.com/joshuajolley/agent-msg/internal/messenger"
 	"github.com/joshuajolley/agent-msg/internal/sidecar"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 	"github.com/spf13/cobra"
@@ -63,7 +63,6 @@ Exit status is always 0. A hook that fails must not break the turn it is observi
 				hintPID:       hintPID,
 				dryRun:        dryRun,
 				stdin:         cmd.InOrStdin(),
-				stdout:        cmd.OutOrStdout(),
 			}
 			g.run()
 			return nil
@@ -100,7 +99,6 @@ type guardRun struct {
 	hintPID       int
 	dryRun        bool
 	stdin         io.Reader
-	stdout        io.Writer
 }
 
 func (g *guardRun) run() {
@@ -131,7 +129,7 @@ func (g *guardRun) run() {
 		// the fact that we looked.
 		if !errors.Is(err, sidecar.ErrNoSidecar) {
 			eventlog.Append(eventlog.Event{
-				Kind: eventlog.KindGuard, Outcome: "no-sidecar",
+				Kind: eventlog.KindGuard, Outcome: guard.OutcomeNoSidecar,
 				Session: sessionID, Error: err.Error(),
 			})
 		}
@@ -142,20 +140,33 @@ func (g *guardRun) run() {
 	statePath := guard.StatePath(g.ctxDir, sessionID)
 	state := guard.LoadState(statePath)
 
-	target, inFlight := g.probePane(res.PID)
-
-	decision := guard.Decide(guard.Inputs{
+	inputs := guard.Inputs{
 		Now:            time.Now(),
 		Pct:            int(res.UsedPercentage),
 		Threshold:      g.threshold,
 		SidecarAlive:   res.Alive,
-		SendInFlight:   inFlight,
 		LastFired:      state.LastFired,
 		HandoffWritten: guard.HandoffWritten(handoff),
 		Cooldown:       g.cooldown,
 		RequestTTL:     g.requestTTL,
 		ComplianceTTL:  g.complianceTTL,
-	})
+	}
+	decision := guard.Decide(inputs)
+
+	// Probing costs a tmux subprocess — 5ms of an 8ms evaluation — and every turn of every
+	// session runs one of these. It only changes the answer when the answer would
+	// otherwise be "ask", so it is not worth paying for on the turns that were never
+	// going to ask anything. Re-deciding with the flag set keeps one source of truth for
+	// what the outcome is called.
+	var target string
+	if decision.Fire {
+		var inFlight bool
+		target, inFlight = g.probePane(res.PID)
+		if inFlight {
+			inputs.SendInFlight = true
+			decision = guard.Decide(inputs)
+		}
+	}
 
 	event := eventlog.Event{
 		Kind:        eventlog.KindGuard,
@@ -180,7 +191,7 @@ func (g *guardRun) run() {
 	// A dry run decides and records, and changes nothing — so it can be pointed at a live
 	// session to see what the guard would do without arming a cycle that never happens.
 	if g.dryRun {
-		event.Outcome = "fired-dry-run"
+		event.Outcome = guard.OutcomeDryRun
 		eventlog.Append(event)
 		return
 	}
@@ -220,21 +231,11 @@ func (g *guardRun) probePane(pid int) (target string, inFlight bool) {
 	if err != nil {
 		return "", false
 	}
-	path, err := flock.PathFor(pane)
+	busy, err := messenger.SendInFlight(pane)
 	if err != nil {
 		return pane, false
 	}
-	lock, free, err := flock.TryAcquire(path)
-	if err != nil {
-		return pane, false
-	}
-	if free {
-		// Held for an instant only. Holding it through the send would deadlock against
-		// the sender this process is about to start.
-		lock.Release()
-		return pane, false
-	}
-	return pane, true
+	return pane, busy
 }
 
 // request asks the session to hand off, in the background.

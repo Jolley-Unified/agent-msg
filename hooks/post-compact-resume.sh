@@ -17,12 +17,22 @@ CONSUMED_DIR="$HANDOFF_DIR/.consumed"
 CTX_DIR="$HOME/.claude/.ctx"
 LOG="${AGENT_MSG_CTX_LOG:-$HOME/.claude/.ctx/guard.log}"
 
+# Decisions go to the event log, alongside the guard's and every send's, so the whole loop
+# is answerable from one file — `self-compact` tells the agent to watch that file, and this
+# hook is what finishes the cycle it is watching for. The prose log survives only for the
+# one case the binary cannot record, namely the binary being missing.
 log() { printf '%s %s\n' "$(date +%FT%T)" "$*" >> "$LOG" 2>/dev/null || true; }
+event() { # outcome reason
+    [[ -n "${AGENT_MSG:-}" ]] || return 0
+    "$AGENT_MSG" event --kind resume --outcome "$1" --reason "$2" \
+        --session "$session_id" --handoff "$handoff" >/dev/null 2>&1 || true
+}
 
 input=$(cat 2>/dev/null || true)
 session_id=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
 [[ -n "$session_id" ]] || exit 0
 
+AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
 handoff="$HANDOFF_DIR/$session_id.md"
 
 # No handoff means this compaction was not ours — someone ran /compact by hand. Injecting
@@ -50,19 +60,18 @@ handoff_mtime=$(stat -f '%m-%z' "$handoff" 2>/dev/null)
 [[ "$handoff_mtime" =~ ^[0-9]+-[0-9]+$ ]] || handoff_mtime=$(stat -c '%Y-%s' "$handoff" 2>/dev/null)
 [[ "$handoff_mtime" =~ ^[0-9]+-[0-9]+$ ]] || {
     handoff_mtime=""
-    log "session=$session_id — cannot stat handoff; consumption will not be stamped"
+    event "stat-failed" "cannot read the handoff mtime; consumption will not be stamped"
 }
 stamp="$CONSUMED_DIR/$session_id"
 if [[ -n "$handoff_mtime" && -f "$stamp" ]]; then
     consumed=""
     read -r consumed < "$stamp" 2>/dev/null || true
     if [[ "$consumed" == "$handoff_mtime" ]]; then
-        log "session=$session_id — handoff already consumed, leaving this compaction alone"
+        event "already-consumed" "this handoff was used by an earlier compaction"
         exit 0
     fi
 fi
 
-AGENT_MSG="${AGENT_MSG_BIN:-$(command -v agent-msg 2>/dev/null)}"
 if [[ -z "$AGENT_MSG" ]]; then
     log "session=$session_id — agent-msg not on PATH, cannot resume"
     exit 0
@@ -89,7 +98,7 @@ fi
 # resumed twice.
 if [[ -n "$handoff_mtime" ]]; then
     if ! { mkdir -p "$CONSUMED_DIR" && printf '%s\n' "$handoff_mtime" > "$stamp"; } 2>/dev/null; then
-        log "session=$session_id — could not stamp $stamp; this handoff can be consumed again"
+        event "stamp-failed" "could not write $stamp; this handoff can be consumed again"
     fi
 fi
 
@@ -98,7 +107,9 @@ fi
 # every check above, so a compaction this hook declines to act on cannot disarm a session.
 rm -f "$CTX_DIR/$session_id.guard" 2>/dev/null || true
 
-"$AGENT_MSG" send "${addressing[@]}" --raw --detach --timeout 300 "$message"
+# No --timeout: 300s is the detach default, and restating it here is the fourth copy of a
+# number that C6 exists to keep in one place.
+"$AGENT_MSG" send "${addressing[@]}" --raw --detach "$message"
 
-log "session=$session_id — resume injected from $handoff"
+event "resume-requested" "handoff consumed; resume send detached"
 exit 0

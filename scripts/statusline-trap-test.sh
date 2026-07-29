@@ -31,11 +31,15 @@ mkdir -p "$W/ctx" "$W/stub"
 
 sed -n '/^write_ctx_sidecar()/,/^}/p' "$STATUSLINE" > "$W/fn.sh"
 
-# A jq that hangs, so the kill lands in the window that matters: after the redirect has
+# A jq that stalls, so the kill lands in the window that matters: after the redirect has
 # created and truncated the temp file, before anything has been renamed into place.
+#
+# Two seconds, not thirty. Non-interactive bash defers a signal until the foreground child
+# returns, so the `wait` below sits out however long this sleeps — and the window only has
+# to outlast the 100ms poll that detects the temp file.
 cat > "$W/stub/jq" <<'STUB'
 #!/usr/bin/env bash
-sleep 30
+sleep 2
 STUB
 chmod +x "$W/stub/jq"
 
