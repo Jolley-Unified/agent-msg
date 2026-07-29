@@ -171,3 +171,43 @@ func TestEveryDecisionIsNamedAndExplained(t *testing.T) {
 		}
 	}
 }
+
+// The window this branch owns — past the cooldown, inside the request TTL, no handoff —
+// had no test, so the branch could be deleted and the suite stayed green while the guard
+// asked a second time ten minutes in. That is the incident family this package exists for.
+func TestAnUnansweredRequestSuppressesPastTheCooldown(t *testing.T) {
+	d := Decide(base(Inputs{
+		Now: at("15:38:39"), Pct: 47, SidecarAlive: true,
+		LastFired: at("15:28:39"), // 10m: past the 5m cooldown, inside the 15m TTL
+	}))
+	if d.Fire {
+		t.Fatalf("re-asked 10 minutes in with no handoff written: %+v", d)
+	}
+	if d.Outcome != OutcomeOutstanding {
+		t.Errorf("outcome = %q, want %q", d.Outcome, OutcomeOutstanding)
+	}
+}
+
+// "Both are bounded, because a cycle that never completes must not wedge the guard
+// permanently" — the compliance bound had no test, so dropping it left the suite green
+// while a session that wrote a handoff and never compacted was suppressed forever.
+func TestReAsksWhenTheComplianceWindowExpires(t *testing.T) {
+	d := Decide(base(Inputs{
+		Now: at("17:00:00"), Pct: 55, SidecarAlive: true,
+		LastFired: at("15:28:39"), HandoffWritten: at("15:29:40"), // 91m against a 1h TTL
+	}))
+	if !d.Fire {
+		t.Fatalf("a compaction that never happened wedged the guard: %+v", d)
+	}
+}
+
+// The boundary itself: `<` versus `<=` is a one-character mutation that silently stops the
+// guard firing at exactly the configured threshold.
+func TestFiresAtExactlyTheThreshold(t *testing.T) {
+	if d := Decide(base(Inputs{Now: at("15:30:00"), Pct: 33, SidecarAlive: true})); !d.Fire {
+		t.Errorf("did not fire at exactly the threshold: %+v", d)
+	}
+	if d := Decide(base(Inputs{Now: at("15:30:00"), Pct: 32, SidecarAlive: true})); d.Fire {
+		t.Errorf("fired one below the threshold: %+v", d)
+	}
+}

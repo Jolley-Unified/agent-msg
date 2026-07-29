@@ -20,8 +20,21 @@ import (
 	"time"
 )
 
-// pollInterval is how often a blocked caller retries.
-const pollInterval = 200 * time.Millisecond
+// Retry pacing for a blocked caller.
+//
+// One fixed interval cannot serve both users. The pane lock is held for the whole life of
+// a send — often minutes, waiting for a turn to end — where polling every 200ms is right
+// and polling faster is just wasted wakeups. An event-log append holds it for microseconds,
+// and against a 200ms poll that means a contended writer needs a full interval to notice a
+// lock that was free almost immediately: with twenty sessions appending at once, most of
+// them exhausted their budget and their events were dropped.
+//
+// So: start fast and back off. A short hold hands over in about a millisecond, and a long
+// one settles into the cheap interval within a few hundred.
+const (
+	minPollInterval = time.Millisecond
+	maxPollInterval = 200 * time.Millisecond
+)
 
 // Lock is a held advisory lock. Release it exactly once, usually by defer.
 type Lock struct {
@@ -38,6 +51,7 @@ func Acquire(path string, deadline <-chan struct{}) (*Lock, error) {
 		return nil, fmt.Errorf("open lock %s: %w", path, err)
 	}
 
+	wait := minPollInterval
 	for {
 		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -52,7 +66,10 @@ func Acquire(path string, deadline <-chan struct{}) (*Lock, error) {
 		case <-deadline:
 			file.Close()
 			return nil, ErrTimeout
-		case <-time.After(pollInterval):
+		case <-time.After(wait):
+		}
+		if wait < maxPollInterval {
+			wait *= 2
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -125,5 +126,74 @@ func TestDefaultPathHonoursTheEnvironmentOverride(t *testing.T) {
 	t.Setenv("AGENT_MSG_EVENT_LOG", "/tmp/somewhere-else.jsonl")
 	if got := DefaultPath(); got != "/tmp/somewhere-else.jsonl" {
 		t.Errorf("DefaultPath() = %q, want the override", got)
+	}
+}
+
+// Concurrent writers are the normal case, not an edge one: every guard evaluation on
+// every turn of every session appends here, and there are ~20 sessions on this machine.
+// Without these, the entire lock could be deleted and the suite stayed green — the
+// textbook "would still pass if the code under test were removed".
+func TestConcurrentAppendsAllLandIntact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	const writers = 50
+
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			New(path).Append(Event{Kind: KindGuard, Outcome: "fired", Target: fmt.Sprintf("w%d", i)})
+		}(i)
+	}
+	wg.Wait()
+
+	// readLines fails the test on any line that is not parseable JSON, so a torn write
+	// is caught here as well as a lost one.
+	lines := readLines(t, path)
+	if len(lines) != writers {
+		t.Fatalf("got %d lines, want %d — appends were lost or torn", len(lines), writers)
+	}
+	seen := map[string]bool{}
+	for _, l := range lines {
+		seen[fmt.Sprint(l["target"])] = true
+	}
+	if len(seen) != writers {
+		t.Errorf("%d distinct events survived, want %d", len(seen), writers)
+	}
+}
+
+// The hazard the lock actually exists for: one writer passing the size check while
+// another rotates the file out from under it, so the first writes into a file that is
+// being renamed away.
+func TestConcurrentAppendsAcrossARotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	const writers = 60
+	const keep = 8 // deep enough that nothing is dropped by policy
+
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			w := New(path)
+			w.maxBytes = 512
+			w.keep = keep
+			w.Append(Event{Kind: KindGuard, Outcome: "fired", Target: fmt.Sprintf("w%d", i)})
+		}(i)
+	}
+	wg.Wait()
+
+	total := 0
+	for n := 0; n <= keep; n++ {
+		p := path
+		if n > 0 {
+			p = fmt.Sprintf("%s.%d", path, n)
+		}
+		if _, err := os.Stat(p); err == nil {
+			total += len(readLines(t, p))
+		}
+	}
+	if total != writers {
+		t.Fatalf("%d events survived rotation, want %d — a rotation raced an append", total, writers)
 	}
 }

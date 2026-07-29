@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,10 +46,17 @@ as the answer.`,
 			// the background copy, and doing it twice would mean two senders racing for
 			// the same pane.
 			if detach && !alreadyDetached() {
+				// The default has to be pushed into the child's argv, not into this
+				// process's variable. The child re-parses the command line from scratch,
+				// so anything decided here and not passed along is simply forgotten —
+				// and it would silently fall back to the interactive 30s default, which
+				// for the resume hook means giving up on a pane that is merely still
+				// finishing its post-compaction turn.
+				args := os.Args[1:]
 				if !cmd.Flags().Changed("timeout") {
-					timeout = detachDefaultTimeout
+					args = append(args, "--timeout", strconv.Itoa(detachDefaultTimeout))
 				}
-				return detachSelf()
+				return spawnDetached(args)
 			}
 
 			if err := resolveTarget(&target, self, pid, sessionID); err != nil {

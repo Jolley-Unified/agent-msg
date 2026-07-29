@@ -135,9 +135,36 @@ func (w *Writer) append(e Event) error {
 		return fmt.Errorf("create log dir: %w", err)
 	}
 
-	// One lock covers both the size check and the write, so a rotation cannot happen
-	// between another writer's check and its append — which is how a line ends up in a
-	// file that is being renamed out from under it.
+	// The append takes no lock. One write of a few hundred bytes to an O_APPEND fd does
+	// not interleave with another writer's on a local filesystem — the offset advance and
+	// the write are a unit — which is the same property every concurrent log append relies
+	// on. Locking it anyway was actively harmful: with twenty sessions appending on every
+	// turn, writers spent their whole budget queueing and their events were dropped.
+	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open event log: %w", err)
+	}
+	if _, err := file.Write(line); err != nil {
+		file.Close()
+		return fmt.Errorf("write event: %w", err)
+	}
+	// Size from the descriptor just written to, so the decision is about the file this
+	// event actually landed in rather than whatever now answers to the name.
+	info, statErr := file.Stat()
+	file.Close()
+	if statErr != nil || info.Size() < w.maxBytes {
+		return nil
+	}
+	return w.rotate()
+}
+
+// rotate shifts the log aside, under a lock.
+//
+// This is the rare half of a rare/common split: it happens once per maxBytes, where the
+// append above happens on every turn of every session. It is also the only part that
+// genuinely needs exclusion, because renaming a file other writers are appending to is
+// exactly the race the lock exists for.
+func (w *Writer) rotate() error {
 	lockPath, err := flock.PathFor(w.path)
 	if err != nil {
 		return err
@@ -146,23 +173,13 @@ func (w *Writer) append(e Event) error {
 	defer cancel()
 	lock, err := flock.Acquire(lockPath, ctx.Done())
 	if err != nil {
-		return fmt.Errorf("lock event log: %w", err)
+		// Somebody else is rotating. Theirs will do; a missed rotation costs a slightly
+		// larger file, and the next append checks again.
+		return nil
 	}
 	defer lock.Release()
 
-	if err := w.rotateIfLarge(); err != nil {
-		return err
-	}
-
-	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return fmt.Errorf("open event log: %w", err)
-	}
-	defer file.Close()
-	if _, err := file.Write(line); err != nil {
-		return fmt.Errorf("write event: %w", err)
-	}
-	return nil
+	return w.rotateIfLarge()
 }
 
 // lockWait bounds how long an append will wait for another writer. Short on purpose: an

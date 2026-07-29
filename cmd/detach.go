@@ -23,15 +23,6 @@ const detachedMarker = "AGENT_MSG_DETACHED"
 // those numbers stay theirs. This is only the answer for a caller with no opinion.
 const detachDefaultTimeout = 300
 
-// detachSelf re-runs this command in the background and returns immediately.
-//
-// One implementation, in Go, replacing the `nohup … >/dev/null 2>&1 & disown` that was
-// copy-pasted into three shell scripts and had already drifted apart in all three. Setsid
-// puts the child in its own session so it survives the parent's terminal going away —
-// available here as the syscall even though setsid(1), the command those scripts reached
-// for first, does not exist on macOS at all.
-func detachSelf() error { return spawnDetached(os.Args[1:]) }
-
 // detachedSend runs a send in the background, addressed by session id.
 //
 // The guard's own way of asking. It goes through the same code path as a user typing the
@@ -48,6 +39,16 @@ func detachedSend(sessionID string, timeoutSeconds int, message string) error {
 	})
 }
 
+// spawnDetached re-runs this command in the background and returns immediately.
+//
+// One implementation, in Go, replacing the `nohup … >/dev/null 2>&1 & disown` that was
+// copy-pasted into three shell scripts and had already drifted apart in all three. Setsid
+// puts the child in its own session so it survives the parent's terminal going away —
+// available here as the syscall even though setsid(1), the command those scripts reached
+// for first, does not exist on macOS at all.
+//
+// The child parses `args` from scratch, so every decision the parent made has to be in
+// there. Nothing carries over from this process except the environment.
 func spawnDetached(args []string) error {
 	exe, err := detachExecutable()
 	if err != nil {

@@ -233,6 +233,18 @@ func TestBySessionIDFindsTheLiveSession(t *testing.T) {
 	if sess.PID != 37163 {
 		t.Errorf("resolved pid %d, want 37163", sess.PID)
 	}
+
+	// ...and the mirror. ReadDir sorts lexically and "37163" < "5041", so the lookup above
+	// happens to want the first entry — which cannot tell "returns the session with this
+	// id" apart from "returns the first live session". The sidecar package learned this
+	// the hard way; the same fixture symmetry costs one extra lookup here.
+	sess, err = store.BySessionID("1a113cbf-7671-4fa6-a779-cca91afa6ede")
+	if err != nil {
+		t.Fatalf("BySessionID: %v", err)
+	}
+	if sess.PID != 5041 {
+		t.Errorf("resolved pid %d, want 5041 — listing order decided this, not the id", sess.PID)
+	}
 }
 
 func TestBySessionIDRefusesAnUnknownID(t *testing.T) {

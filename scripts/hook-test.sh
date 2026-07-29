@@ -135,7 +135,6 @@ run_hook() { # script session_id
 # the test happens to win.
 sends() { # want
     local want=$1 deadline=$((SECONDS + 3)) n=0
-    (( want == 0 )) && sleep 0.5
     while :; do
         n=$(grep -c . "$CASE/sends" 2>/dev/null)
         n=${n:-0}
@@ -143,7 +142,12 @@ sends() { # want
         (( SECONDS < deadline )) || break
         sleep 0.1
     done
-    printf '%s' "$n"
+    # Settle before reporting, so "one send" is an equality rather than a lower bound.
+    # Returning the instant the count reaches `want` cannot distinguish one send from two,
+    # and a duplicated request is the exact defect class this suite exists to catch.
+    sleep 0.5
+    n=$(grep -c . "$CASE/sends" 2>/dev/null)
+    printf '%s' "${n:-0}"
 }
 
 logged() { grep -qF "$1" "$CASE/log"; }
@@ -263,6 +267,17 @@ else
     bad "reissued pid passed as alive: $(cat "$CASE/events.jsonl")"
 fi
 
+new_case "guard: --dry-run decides and records, but sends nothing and arms nothing"
+sidecar "$$" "$SID" 44 5
+printf '{"session_id":"%s","hook_event_name":"Stop"}' "$SID" > "$CASE/stdin.json"
+HOME="$CASE/home" AGENT_MSG_BIN="$CASE/bin/agent-msg" AGENT_MSG_EVENT_LOG="$CASE/events.jsonl" \
+    "$REAL_BIN" guard --pid $$ --dry-run < "$CASE/stdin.json" >/dev/null 2>&1
+check "no send" "$(sends 0)" "0"
+check "no guard state armed" \
+    "$([[ -f "$CASE/home/.claude/.ctx/$SID.guard" ]] && echo yes || echo no)" "no"
+check "but the decision is recorded" \
+    "$(grep -c '"outcome":"fired-dry-run"' "$CASE/events.jsonl")" "1"
+
 echo "=== post-compact-resume.sh ==="
 
 new_case "resume: injects once, stamps the handoff, clears the guard"
@@ -297,11 +312,16 @@ else
     bad "declined without a resume event: $(cat "$CASE/events.jsonl")"
 fi
 
-# A rewritten handoff is a new handoff — the mtime is the version.
-sleep 1
-printf 'a second handoff, later in the same session\n' > "$CASE/home/.claude/handoffs/$SID.md"
+# A rewritten handoff is a new handoff. The version is mtime *and* size, and the size half
+# is what makes a same-second rewrite work — so the mtime is pinned back to what it was and
+# only the length changes. A `sleep 1` here would let a mtime-only implementation pass,
+# which is the limitation the stamp format exists to avoid.
+cp -p "$CASE/home/.claude/handoffs/$SID.md" "$CASE/mtime-ref"
+printf 'a second handoff, rewritten immediately and at a different length entirely\n' \
+    > "$CASE/home/.claude/handoffs/$SID.md"
+touch -r "$CASE/mtime-ref" "$CASE/home/.claude/handoffs/$SID.md"
 run_hook "$HOOKS/post-compact-resume.sh" "$SID"
-check "a fresh handoff is consumed again" "$(sends 2)" "2"
+check "a handoff rewritten at the same mtime but a new length is consumed again" "$(sends 2)" "2"
 
 new_case "resume: ignores a compaction with no handoff waiting"
 sidecar "$$" "$SID" 20 5
