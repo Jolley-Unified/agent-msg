@@ -17,7 +17,7 @@ func readLines(t *testing.T, path string) []map[string]any {
 	if err != nil {
 		t.Fatalf("open log: %v", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	var out []map[string]any
 	scanner := bufio.NewScanner(file)
@@ -86,7 +86,7 @@ func TestAppendSurvivesAnUnwritableDirectory(t *testing.T) {
 	if err := os.Mkdir(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	New(filepath.Join(dir, "events.jsonl")).Append(Event{Kind: KindGuard, Outcome: "fired"})
 }

@@ -58,13 +58,13 @@ func Acquire(path string, deadline <-chan struct{}) (*Lock, error) {
 			return &Lock{file: file}, nil
 		}
 		if err != syscall.EWOULDBLOCK {
-			file.Close()
+			_ = file.Close()
 			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 
 		select {
 		case <-deadline:
-			file.Close()
+			_ = file.Close()
 			return nil, ErrTimeout
 		case <-time.After(wait):
 		}
@@ -91,7 +91,7 @@ func TryAcquire(path string) (lock *Lock, free bool, err error) {
 		return nil, false, fmt.Errorf("open lock %s: %w", path, err)
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
+		_ = file.Close()
 		if err == syscall.EWOULDBLOCK {
 			return nil, false, nil
 		}
@@ -105,8 +105,8 @@ func (l *Lock) Release() {
 	if l == nil || l.file == nil {
 		return
 	}
-	syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	l.file.Close()
+	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
+	_ = l.file.Close()
 }
 
 // PathFor names a lock file for an arbitrary key.

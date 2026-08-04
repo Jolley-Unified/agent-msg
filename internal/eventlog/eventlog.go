@@ -145,13 +145,13 @@ func (w *Writer) append(e Event) error {
 		return fmt.Errorf("open event log: %w", err)
 	}
 	if _, err := file.Write(line); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("write event: %w", err)
 	}
 	// Size from the descriptor just written to, so the decision is about the file this
 	// event actually landed in rather than whatever now answers to the name.
 	info, statErr := file.Stat()
-	file.Close()
+	_ = file.Close()
 	if statErr != nil || info.Size() < w.maxBytes {
 		return nil
 	}

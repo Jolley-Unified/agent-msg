@@ -46,8 +46,8 @@ func runList(cmd *cobra.Command, args []string) error {
 	sessions := session.NewStore("").Index(pids)
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	defer w.Flush()
-	fmt.Fprintln(w, "ADDRESS\tTUI\tSESSION\tPANE\tPROMPT")
+	defer func() { _ = w.Flush() }()
+	_, _ = fmt.Fprintln(w, "ADDRESS\tTUI\tSESSION\tPANE\tPROMPT")
 
 	for _, pane := range panes {
 		content, err := tmux.CapturePaneContent(pane.Address)
@@ -60,7 +60,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 		detected := registry.Detect(content)
 		if detected == nil {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", pane.Address, "unknown", "-", "-", "-")
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", pane.Address, "unknown", "-", "-", "-")
 			continue
 		}
 
@@ -71,7 +71,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			}
 		}
 
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
 			pane.Address,
 			detected.Name(),
 			sessionState,
