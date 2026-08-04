@@ -82,11 +82,19 @@ func (c *ClaudeCode) DetectTUI(captureOutput string) bool {
 func (c *ClaudeCode) DetectState(captureOutput string) State {
 	promptArea := extractPromptArea(captureOutput)
 
-	if isApprovalState(captureOutput) {
-		return StateApproval
-	}
-	if isModalState(captureOutput) {
-		return StateModal
+	// A dialog replaces the prompt area, so dialog states only count when it is absent —
+	// the patterns scan the whole capture precisely because a dialog leaves no prompt
+	// area to look in. With the prompt box still on screen, dialog-shaped text is
+	// conversation: one pane spent six days refusing sends as "approval prompt open"
+	// over prose ("Yes — … no …") that matched the approval pattern. Approval is tested
+	// first so a dialog matching both patterns keeps the more specific label.
+	if promptArea == "" {
+		if approvalPattern.MatchString(captureOutput) {
+			return StateApproval
+		}
+		if modalPattern.MatchString(captureOutput) {
+			return StateModal
+		}
 	}
 	if isProcessingState(captureOutput) {
 		return StateProcessing
@@ -171,26 +179,6 @@ func extractPromptArea(output string) string {
 	}
 
 	return strings.Join(lines[topSep+1:bottomSep], "\n")
-}
-
-// isApprovalState reports whether an approve/deny prompt is on screen.
-//
-// Scans the whole capture: an approval dialog replaces the prompt area entirely, so
-// there is no prompt area left to look in.
-func isApprovalState(captureOutput string) bool {
-	return approvalPattern.MatchString(captureOutput)
-}
-
-// isModalState reports whether a dialog owns the keyboard.
-//
-// A dialog replaces the prompt area, so the reliable tell is its key-hint footer with no
-// prompt indicator anywhere. Requiring the prompt to be absent keeps ordinary conversation
-// text that happens to quote a hint from tripping this.
-func isModalState(captureOutput string) bool {
-	if !modalPattern.MatchString(captureOutput) {
-		return false
-	}
-	return extractPromptArea(captureOutput) == ""
 }
 
 // isProcessingState checks for activity indicators.

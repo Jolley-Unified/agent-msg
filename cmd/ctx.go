@@ -63,15 +63,15 @@ still claims its session id.`,
 			plan.Kept += stamps.Kept
 
 			for _, c := range plan.Remove {
-				fmt.Fprintf(out, "%s\t%s\n", c.Path, c.Reason)
+				_, _ = fmt.Fprintf(out, "%s\t%s\n", c.Path, c.Reason)
 			}
 			if !apply {
-				fmt.Fprintf(out, "\n%d to remove, %d kept (dry run — pass --apply)\n",
+				_, _ = fmt.Fprintf(out, "\n%d to remove, %d kept (dry run — pass --apply)\n",
 					len(plan.Remove), plan.Kept)
 				return nil
 			}
 			removed, err := plan.Apply()
-			fmt.Fprintf(out, "\n%d removed, %d kept\n", removed, plan.Kept)
+			_, _ = fmt.Fprintf(out, "\n%d removed, %d kept\n", removed, plan.Kept)
 			return err
 		},
 	}

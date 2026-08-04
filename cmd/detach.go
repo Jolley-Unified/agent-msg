@@ -65,7 +65,7 @@ func spawnDetached(args []string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", os.DevNull, err)
 	}
-	defer devnull.Close()
+	defer func() { _ = devnull.Close() }()
 	child.Stdin, child.Stdout, child.Stderr = devnull, devnull, devnull
 
 	if err := child.Start(); err != nil {

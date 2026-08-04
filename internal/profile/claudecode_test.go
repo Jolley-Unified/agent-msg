@@ -73,6 +73,19 @@ const busyButIdleLookingPane = `  ⎿  Tip: Share Claude Code and earn $10 in us
   5h:9%(3h9m)▼27 wk:31%(2d19h)▼18 fable:18%(2d19h)▼31 | ctx:22%
   ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
 
+// approvalProsePane is a resting pane whose conversation happens to be approval-shaped:
+// "Yes — … no …" on one line matches the approval pattern's yes/no alternate. Derived from
+// a live 2026-08-04 capture of a pane the messenger had refused for six days as "approval
+// prompt open" — the match came and went with line-wrap luck. The prompt box still being
+// on screen is what proves no dialog is up: a real dialog replaces it.
+const approvalProsePane = `⏺ Yes — the plist runs the Go daemon (~/.local/bin/mission-controld), and the response has no Server header.
+
+───────────────────────────────────── mc-https-github-com-unifiedhealth/01-spiral-103353 ──
+❯
+────────────────────────────────────────────────────────────────────────────────
+  5h:11%(0h50m)▼72 wk:40%(1d23h)▼22 fable:52%(1d23h)▼10 | ctx:47%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
+
 // approvalPane is a real tool-permission prompt. Injecting here would pick a menu entry.
 const approvalPane = ` Read file
   Read(/tmp/am-handoff.md)
@@ -144,6 +157,7 @@ func TestDetectState(t *testing.T) {
 		{"processing", processingPane, StateProcessing},
 		{"compacting", compactingPane, StateProcessing},
 		{"approval", approvalPane, StateApproval},
+		{"approval-shaped prose, prompt on screen", approvalProsePane, StateIdle},
 		{"question picker", questionPickerPane, StateModal},
 		{"rewind menu", rewindPane, StateModal},
 	}
