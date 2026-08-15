@@ -71,6 +71,7 @@ type Event struct {
 	LatencyMS     int64  `json:"latency_ms,omitempty"`
 	Raw           bool   `json:"raw,omitempty"`
 	Forced        bool   `json:"forced,omitempty"`
+	Transport     string `json:"transport,omitempty"`
 
 	// Guard fields. Alive is a pointer so that "the sidecar's process is gone" is
 	// distinguishable from "this line is not about a sidecar".

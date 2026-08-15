@@ -25,6 +25,7 @@ func newSendCmd() *cobra.Command {
 		pid       int
 		sessionID string
 		timeout   int
+		transport string
 	)
 
 	cmd := &cobra.Command{
@@ -59,19 +60,23 @@ as the answer.`,
 				return spawnDetached(args)
 			}
 
+			if err := validTransport(transport); err != nil {
+				return err
+			}
 			if err := resolveTarget(&target, self, pid, sessionID); err != nil {
 				return err
 			}
 
 			opts := messenger.SendOptions{
-				Target:  target,
-				Message: msg,
-				Respond: respond,
-				DryRun:  dryRun,
-				Force:   force,
-				Raw:     raw,
-				Timeout: time.Duration(timeout) * time.Second,
-				Verbose: verbose,
+				Target:    target,
+				Message:   msg,
+				Respond:   respond,
+				DryRun:    dryRun,
+				Force:     force,
+				Raw:       raw,
+				Timeout:   time.Duration(timeout) * time.Second,
+				Verbose:   verbose,
+				Transport: messenger.Transport(transport),
 			}
 
 			result, err := messenger.Send(opts)
@@ -84,6 +89,13 @@ as the answer.`,
 				return nil
 			}
 
+			// "queued" and "delivered" are different claims, and callers act on the
+			// difference: the keystroke path verifies the message left the input buffer,
+			// where the peer path knows only that the listener took the frame.
+			if result.Transport == messenger.TransportPeer {
+				fmt.Printf("queued to %s (peer socket)\n", opts.Target)
+				return nil
+			}
 			fmt.Printf("delivered to %s (%s)\n", opts.Target, result.ProfileName)
 			if result.RestoredPrompt {
 				fmt.Println("restored saved prompt content")
@@ -102,11 +114,22 @@ as the answer.`,
 	cmd.Flags().BoolVar(&force, "force", false, "inject without waiting for a busy target")
 	cmd.Flags().BoolVar(&raw, "raw", false, "send without the routing header (required for slash commands)")
 	cmd.Flags().IntVar(&timeout, "timeout", 30, "max wait time in seconds")
+	cmd.Flags().StringVar(&transport, "transport", string(messenger.TransportAuto), "delivery path: auto, peer, or tmux")
 	// Cobra keys this off whether the flag was *given*, which sniffing the values cannot
 	// do: `--pid 0` and `--target ""` are explicit choices, not absent ones.
 	cmd.MarkFlagsMutuallyExclusive("target", "self", "pid", "session-id")
 
 	return cmd
+}
+
+// validTransport rejects an unrecognised --transport rather than silently treating it as
+// auto, which would hide a typo behind a send that worked.
+func validTransport(name string) error {
+	switch messenger.Transport(name) {
+	case messenger.TransportAuto, messenger.TransportPeer, messenger.TransportTmux:
+		return nil
+	}
+	return fmt.Errorf("unknown transport %q: want auto, peer, or tmux", name)
 }
 
 // resolveTarget settles which pane to write to from the three ways of naming one.

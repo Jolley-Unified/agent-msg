@@ -40,7 +40,23 @@ type SendOptions struct {
 	// Claude Code only intercepts a line that begins with "/", so a prefixed "/compact"
 	// arrives as ordinary text and does nothing.
 	Raw bool
+
+	// Transport selects delivery: TransportAuto, TransportPeer, or TransportTmux.
+	Transport Transport
 }
+
+// Transport names how a message reaches the target.
+type Transport string
+
+const (
+	// TransportAuto prefers the peer socket and falls back to tmux.
+	TransportAuto Transport = "auto"
+	// TransportPeer refuses to fall back — a target with no live socket is an error.
+	TransportPeer Transport = "peer"
+	// TransportTmux types into the pane, the only path that reaches the TUI's own input
+	// interception.
+	TransportTmux Transport = "tmux"
+)
 
 // SendResult contains the outcome of a send operation.
 type SendResult struct {
@@ -50,6 +66,10 @@ type SendResult struct {
 	SavedPrompt    string
 	MessageSent    string
 	RestoredPrompt bool
+
+	// Transport is how the message actually went, which on TransportAuto is only known
+	// after the fact.
+	Transport Transport
 }
 
 // sendContext holds shared state across the send pipeline steps.
@@ -88,6 +108,7 @@ func (sc *sendContext) recordSend(started time.Time, err error) {
 		LatencyMS:     time.Since(started).Milliseconds(),
 		Raw:           sc.opts.Raw,
 		Forced:        sc.opts.Force,
+		Transport:     string(sc.result.Transport),
 	}
 	if err != nil {
 		event.Error = err.Error()
@@ -114,9 +135,16 @@ func Send(opts SendOptions) (result *SendResult, err error) {
 	started := time.Now()
 	defer func() { sc.recordSend(started, err) }()
 
-	if err := sc.resolveAndDetect(); err != nil {
+	if err := sc.resolvePane(); err != nil {
 		return nil, err
 	}
+	if done, err := sc.trySendPeer(); done {
+		return sc.result, err
+	}
+	if err := sc.detectProfile(); err != nil {
+		return nil, err
+	}
+	sc.result.Transport = TransportTmux
 
 	// Taken before the readiness wait, not after: two senders that both wait for the
 	// same pane become ready at the same instant, and whichever of them checks first
@@ -150,25 +178,15 @@ func Send(opts SendOptions) (result *SendResult, err error) {
 	return sc.result, nil
 }
 
-// resolveAndDetect validates the target pane exists and identifies the TUI type.
-// capture-pane itself fails if the target doesn't exist, so no separate resolve needed.
-func (sc *sendContext) resolveAndDetect() error {
+// resolvePane validates the target exists and joins it to the session registry.
+//
+// Runs before TUI detection so the peer path can skip detection entirely: identifying the
+// TUI means capturing and parsing a frame, and the socket does not care what is rendered.
+func (sc *sendContext) resolvePane() error {
 	logVerbose(sc.opts.Verbose, "resolving target %s", sc.opts.Target)
 	if err := tmux.ValidateTarget(sc.opts.Target); err != nil {
 		return err
 	}
-
-	prof, err := sc.detectWithRetry()
-	if err != nil {
-		return err
-	}
-
-	sc.prof = prof
-	sc.captureFunc = func() (string, error) {
-		return tmux.CapturePaneContent(sc.opts.Target)
-	}
-	sc.result.ProfileName = prof.Name()
-	logVerbose(sc.opts.Verbose, "detected TUI: %s", prof.Name())
 
 	// The pane's pid is the join key into the session registry. Failure is not fatal:
 	// non-Claude TUIs have no registry entry at all, and readiness falls back to the
@@ -180,6 +198,22 @@ func (sc *sendContext) resolveAndDetect() error {
 		logVerbose(sc.opts.Verbose, "could not resolve pane pid: %v", err)
 	}
 	sc.resolveSessionPID()
+	return nil
+}
+
+// detectProfile identifies the TUI in the pane, for the keystroke path.
+func (sc *sendContext) detectProfile() error {
+	prof, err := sc.detectWithRetry()
+	if err != nil {
+		return err
+	}
+
+	sc.prof = prof
+	sc.captureFunc = func() (string, error) {
+		return tmux.CapturePaneContent(sc.opts.Target)
+	}
+	sc.result.ProfileName = prof.Name()
+	logVerbose(sc.opts.Verbose, "detected TUI: %s", prof.Name())
 	return nil
 }
 
@@ -363,16 +397,21 @@ func (sc *sendContext) captureAndFormat() error {
 		logVerbose(sc.opts.Verbose, "saved prompt content: %q", format.Truncate(sc.result.SavedPrompt, 50))
 	}
 
+	sc.formatMessage()
+	return nil
+}
+
+// formatMessage settles the text that will be delivered, header and all.
+func (sc *sendContext) formatMessage() {
 	if sc.opts.Raw {
 		sc.result.MessageSent = sc.opts.Message
-		return nil
+		return
 	}
 	source, err := tmux.CurrentPane()
 	if err != nil {
 		source = "unknown"
 	}
 	sc.result.MessageSent = format.FormatMessage(source, sc.opts.Target, sc.opts.Message, sc.opts.Respond)
-	return nil
 }
 
 // injectAndVerify clears input, types the message, verifies, submits, and verifies delivery.
