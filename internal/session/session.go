@@ -61,6 +61,18 @@ type Session struct {
 	StartedAt       int64  `json:"startedAt"`
 	UpdatedAt       int64  `json:"updatedAt"`
 	StatusUpdatedAt int64  `json:"statusUpdatedAt"`
+
+	// Peer messaging: the session's own listener, and the frame version it speaks.
+	PeerProtocol        int    `json:"peerProtocol"`
+	MessagingSocketPath string `json:"messagingSocketPath"`
+}
+
+// Peerable reports whether this session will accept a protocol-1 peer frame.
+//
+// Exact version match: a later protocol may change the frame shape, and a v1 frame sent
+// at it fails in whatever way that change happens to produce.
+func (s *Session) Peerable() bool {
+	return s.PeerProtocol == 1 && s.MessagingSocketPath != ""
 }
 
 // Ready reports whether the session will accept an injected message.
