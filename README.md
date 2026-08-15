@@ -40,15 +40,39 @@ agent-msg send --self "note to self"
 # Target by Claude Code pid, e.g. one read out of ~/.claude/sessions
 agent-msg send --pid 73611 "hello"
 
-# Skip waiting for a busy target (dialogs are still refused)
+# Skip waiting for a busy target (tmux path only; dialogs are still refused there)
 agent-msg send -t memory:0.0 --force "this is urgent"
 
 # Send with no routing header — required for slash commands
 agent-msg send -t memory:0.0 --raw "/compact"
+
+# Pin the delivery path (default: auto)
+agent-msg send -t memory:0.0 --transport tmux "type this at the pane"
 ```
 
-Sends to one pane are serialized: a second sender waits rather than interleaving with
-the first, since injecting is a read-modify-write on a shared prompt buffer.
+## Delivery paths
+
+`--transport auto` (the default) prefers the socket and falls back to keystrokes.
+
+**peer** — the target's Claude Code messaging socket, published as `messagingSocketPath`
+in its registry entry. The message is queued into the session's own input queue, so
+nothing waits on the target's state, nothing is typed at the pane, and text the target
+has half-typed is left untouched. Output says `queued`, not `delivered`: the socket
+confirms the listener took the frame, not that the message left an input buffer.
+
+**tmux** — keystrokes typed into the pane, for everything the socket cannot carry:
+a non-Claude TUI, a session speaking a peer protocol this binary does not write, and
+slash commands, which only the pane's input layer intercepts. This path waits for the
+target to be ready and refuses a target showing a dialog, even under `--force`, because
+typed text would be consumed as the answer.
+
+That refusal is a property of typing rather than a policy, so it does not carry over:
+the peer path delivers to a session sitting on a dialog, because a queued message
+cannot answer one.
+
+Sends on the tmux path are serialized per pane — a second sender waits rather than
+interleaving, since injecting is a read-modify-write on a shared prompt buffer. Peer
+sends take no lock; a queue has no such buffer to race for.
 
 ### Slash commands need `--raw`
 
@@ -121,6 +145,9 @@ type TUIProfile interface {
 Register it in `internal/profile/registry.go`.
 
 ## How a target's state is decided
+
+Only the tmux path asks. The peer path never reads the pane and never detects the TUI:
+a queued message does not care what is on screen, which is the whole reason to prefer it.
 
 Two sources, and both have to agree before anything is injected.
 

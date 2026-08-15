@@ -31,14 +31,25 @@ func newSendCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "send -t TARGET MESSAGE",
 		Short: "Send a message to a target tmux pane",
-		Long: `Inject a message into a TUI agent's input field in a tmux pane.
+		Long: `Deliver a message to a TUI agent in a tmux pane.
 
-The message is formatted with a header showing source and target. By default the
-send waits for the target to finish what it is doing; --force skips the wait.
+The message is formatted with a header showing source and target. There are two
+delivery paths, chosen by --transport:
 
-A target showing a dialog — an approval prompt, a question picker, the rewind menu —
-is always refused, including under --force, because injected text would be consumed
-as the answer.`,
+peer — the target's Claude Code messaging socket. The message is queued into the
+session's own input queue, so nothing waits on the target's state, nothing is typed
+at the pane, and text the target has half-typed is left alone. Success means the
+frame was queued, not that a reply came. This is the default where it is available.
+
+tmux — keystrokes typed into the pane, for anything the socket cannot carry: a
+non-Claude TUI, a session speaking another peer protocol, and slash commands, which
+only the pane's input layer intercepts. This path waits for the target to finish
+what it is doing (--force skips the wait, --timeout bounds it) and refuses a target
+showing a dialog — an approval prompt, a question picker, the rewind menu — even
+under --force, because typed text would be consumed as the answer.
+
+That last refusal is a property of typing, not a policy: the peer path delivers to a
+session sitting on a dialog, because a queued message cannot answer one.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			msg := strings.Join(args, " ")
@@ -111,9 +122,9 @@ as the answer.`,
 	cmd.Flags().BoolVar(&detach, "detach", false, "return immediately and finish the send in the background")
 	cmd.Flags().BoolVarP(&respond, "respond", "r", false, "append response instructions")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show plan without injecting")
-	cmd.Flags().BoolVar(&force, "force", false, "inject without waiting for a busy target")
+	cmd.Flags().BoolVar(&force, "force", false, "tmux path: inject without waiting for a busy target")
 	cmd.Flags().BoolVar(&raw, "raw", false, "send without the routing header (required for slash commands)")
-	cmd.Flags().IntVar(&timeout, "timeout", 30, "max wait time in seconds")
+	cmd.Flags().IntVar(&timeout, "timeout", 30, "tmux path: max wait time in seconds")
 	cmd.Flags().StringVar(&transport, "transport", string(messenger.TransportAuto), "delivery path: auto, peer, or tmux")
 	// Cobra keys this off whether the flag was *given*, which sniffing the values cannot
 	// do: `--pid 0` and `--target ""` are explicit choices, not absent ones.
