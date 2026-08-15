@@ -175,8 +175,13 @@ func resolveTarget(target *string, self bool, pid int, sessionID string) error {
 func printDryRun(result *messenger.SendResult, opts messenger.SendOptions) {
 	fmt.Println("=== DRY RUN ===")
 	fmt.Printf("target:  %s\n", opts.Target)
-	fmt.Printf("TUI:     %s\n", result.ProfileName)
-	fmt.Printf("state:   %s\n", result.TargetState)
+	fmt.Printf("via:     %s\n", result.Transport)
+	// The peer path never detects the TUI or reads the pane, so both are blank there —
+	// blank fields with no transport line read as a failed detection.
+	if result.Transport == messenger.TransportTmux {
+		fmt.Printf("TUI:     %s\n", result.ProfileName)
+		fmt.Printf("state:   %s\n", result.TargetState)
+	}
 	if result.SessionStatus != "" {
 		fmt.Printf("session: %s\n", result.SessionStatus)
 	}
