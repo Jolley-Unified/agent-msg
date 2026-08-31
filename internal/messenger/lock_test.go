@@ -12,7 +12,7 @@ func TestTargetLockIsExclusive(t *testing.T) {
 	const target = "test-session:0.0"
 	never := make(chan struct{})
 
-	first, err := acquireTargetLock(target, never)
+	first, err := AcquireTargetLock(target, never)
 	if err != nil {
 		t.Fatalf("first acquire: %v", err)
 	}
@@ -24,17 +24,17 @@ func TestTargetLockIsExclusive(t *testing.T) {
 		close(deadline)
 	}()
 
-	if _, err := acquireTargetLock(target, deadline); err == nil {
+	if _, err := AcquireTargetLock(target, deadline); err == nil {
 		t.Fatal("second acquire succeeded while the lock was held; sends can interleave")
 	}
 
-	first.release()
+	first.Release()
 
-	third, err := acquireTargetLock(target, never)
+	third, err := AcquireTargetLock(target, never)
 	if err != nil {
 		t.Fatalf("acquire after release: %v", err)
 	}
-	third.release()
+	third.Release()
 }
 
 // TestTargetLockIsPerTarget checks the lock does not serialize unrelated panes — a busy
@@ -42,11 +42,11 @@ func TestTargetLockIsExclusive(t *testing.T) {
 func TestTargetLockIsPerTarget(t *testing.T) {
 	never := make(chan struct{})
 
-	a, err := acquireTargetLock("session-a:0.0", never)
+	a, err := AcquireTargetLock("session-a:0.0", never)
 	if err != nil {
 		t.Fatalf("acquire a: %v", err)
 	}
-	defer a.release()
+	defer a.Release()
 
 	deadline := make(chan struct{})
 	go func() {
@@ -54,11 +54,11 @@ func TestTargetLockIsPerTarget(t *testing.T) {
 		close(deadline)
 	}()
 
-	b, err := acquireTargetLock("session-b:0.0", deadline)
+	b, err := AcquireTargetLock("session-b:0.0", deadline)
 	if err != nil {
 		t.Fatalf("a lock on one pane blocked a different pane: %v", err)
 	}
-	b.release()
+	b.Release()
 }
 
 // TestTargetLockSerializesContenders runs real contention: several goroutines take the
@@ -82,12 +82,12 @@ func TestTargetLockSerializesContenders(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			lock, err := acquireTargetLock(target, never)
+			lock, err := AcquireTargetLock(target, never)
 			if err != nil {
 				t.Errorf("acquire: %v", err)
 				return
 			}
-			defer lock.release()
+			defer lock.Release()
 
 			mu.Lock()
 			inside++

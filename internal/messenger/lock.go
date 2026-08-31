@@ -7,7 +7,7 @@ import (
 	"github.com/joshuajolley/agent-msg/internal/flock"
 )
 
-// targetLock serializes sends to one pane.
+// TargetLock serializes sends to one pane.
 //
 // Injecting is a read-modify-write on a shared mutable thing — the prompt buffer — spread
 // over several hundred milliseconds of clear, type, verify, submit, restore. Two senders
@@ -18,14 +18,19 @@ import (
 //
 // The mechanism itself lives in internal/flock, shared with the event log, so the binary
 // has one locking scheme rather than one per caller.
-type targetLock struct {
+type TargetLock struct {
 	held *flock.Lock
 }
 
-// acquireTargetLock blocks until this process holds the lock for target, or the deadline
+// AcquireTargetLock blocks until this process holds the lock for target, or the deadline
 // fires. A timeout is reported in the sender's terms, because "lock timeout" tells a user
 // nothing about what to do next.
-func acquireTargetLock(target string, deadline <-chan struct{}) (*targetLock, error) {
+//
+// Exported because `answer` drives the same pane through the same read-modify-write, and
+// two of these conventions would be one too many: the lock only serializes anything if
+// every writer names it the same way, and a second package deriving the path itself is
+// exactly the silent drift SendInFlight's comment already records.
+func AcquireTargetLock(target string, deadline <-chan struct{}) (*TargetLock, error) {
 	path, err := lockPath(target)
 	if err != nil {
 		return nil, err
@@ -37,10 +42,12 @@ func acquireTargetLock(target string, deadline <-chan struct{}) (*targetLock, er
 	if err != nil {
 		return nil, err
 	}
-	return &targetLock{held: held}, nil
+	return &TargetLock{held: held}, nil
 }
 
-func (l *targetLock) release() {
+// Release drops the lock. Safe on a nil receiver so a deferred release can be written
+// before the acquire's error is handled.
+func (l *TargetLock) Release() {
 	if l == nil {
 		return
 	}

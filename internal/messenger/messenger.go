@@ -149,11 +149,11 @@ func Send(opts SendOptions) (result *SendResult, err error) {
 	// Taken before the readiness wait, not after: two senders that both wait for the
 	// same pane become ready at the same instant, and whichever of them checks first
 	// has no advantage unless the lock also covers the injection that follows.
-	lock, err := acquireTargetLock(opts.Target, ctx.Done())
+	lock, err := AcquireTargetLock(opts.Target, ctx.Done())
 	if err != nil {
 		return nil, err
 	}
-	defer lock.release()
+	defer lock.Release()
 
 	if err := sc.waitUntilReady(); err != nil {
 		return nil, err

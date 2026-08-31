@@ -80,6 +80,50 @@ Claude Code only intercepts a line that *begins* with `/`. The normal routing he
 (`[source -> target] `) pushes the slash off the start of the line, so the command arrives
 as ordinary message text and does nothing. `--raw` drops the header.
 
+### Answer a question modal
+
+```bash
+# Select an option in the AskUserQuestion picker a session is waiting on
+agent-msg answer -t memory:0.0 "Write-behind cache"
+
+# Select it and attach a note — delivered together, or not at all
+agent-msg answer -t memory:0.0 "Write-behind cache" --note "only if the queue is durable"
+
+# Show what would be answered, press nothing
+agent-msg answer -t memory:0.0 "Write-behind cache" --dry-run
+```
+
+The option is matched by text against what is on screen, never by index, and the label that
+actually matched is printed back. An index means nothing once the list re-renders or the
+modal advances to its next question, and the two layouts Claude Code uses do not even
+number their entries the same way.
+
+**The note is part of the answer.** Decisions are steered by the note far more often than
+by the bare choice — an option picked *with* a note that redefines it is a different
+decision from the same option alone. So if a note was given and cannot be delivered, the
+whole relay aborts with nothing selected and a non-zero exit. There is no fall back to
+sending the selection on its own.
+
+`answer` acts on one dialog and refuses every other:
+
+| On screen | |
+|---|---|
+| `AskUserQuestion` picker, one question | answered |
+| Permission prompt / approval gate | **refused** — the gate exists because the action behind it is hard to undo |
+| Multi-question picker | **refused** — Tab switches between them, so keystrokes answer whichever has focus |
+| Anything not positively identified as a picker | **refused** |
+
+Two independent signals have to agree before anything is pressed: the session registry's
+own `waitingFor` (`input needed` for a picker, `permission prompt` for a gate, `dialog
+open` for `/model`), and the dialog's footer. The rewind menu fails both — it reports
+`idle` and its footer is its own. Every refusal names the rule that fired and what would
+make it succeed.
+
+`send` is unchanged and still refuses every dialog, this one included. That separation is
+the safety property, not tidiness: `~/bin/tmux-claude-restart.sh` (tmux `prefix+e`) sends
+`/exit` to cancel a pane, and typing that into an open dialog does not cancel it — it
+answers it, picking whatever the keystrokes land on.
+
 ### List panes
 
 ```bash
@@ -105,6 +149,32 @@ With `--respond`:
 (agent-msg:0.0 has requested a response. Respond with:
 `agent-msg -t agent-msg:0.0 <your response>`)
 ```
+
+## How an answer is delivered
+
+The keystroke sequence is ordered so the only irreversible press is the last one:
+
+```
+↑/↓ …… onto the matched option   (one press at a time, re-reading between)
+n  …… open the note field
+…… type the note
+Esc …… close the note field, keeping the note
+Enter …… select
+```
+
+`Esc` is what makes it atomic, and it is not what the footer implies. **`Enter` pressed
+while the note field still has focus submits the note with NO option selected** — the
+receiving session records `→ (notes only)`. `Esc` there keeps the note and hands focus back
+to the option list, where `Enter` selects. `Esc` at the option list is never sent: it
+cancels the picker, which the session receives as an answer.
+
+The frame is re-read before every press and again before the one that commits; a picker
+whose question, options or note support changed is abandoned rather than answered. After
+`Enter`, the pane is re-captured to confirm the picker closed *and* that the transcript
+names the expected option. "The keystrokes were sent" is not a result.
+
+A note field is only offered when the tool call gave its options previews. On a picker
+without one, `--note` refuses before pressing anything.
 
 ## How It Works
 

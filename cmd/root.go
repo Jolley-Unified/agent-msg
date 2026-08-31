@@ -32,6 +32,7 @@ and verifies delivery.`,
 
 	sendCmd := newSendCmd()
 	rootCmd.AddCommand(sendCmd)
+	rootCmd.AddCommand(newAnswerCmd())
 	rootCmd.AddCommand(newListCmd())
 	rootCmd.AddCommand(newCtxCmd())
 	rootCmd.AddCommand(newGuardCmd())

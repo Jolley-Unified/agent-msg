@@ -10,6 +10,7 @@ agent-msg is a CLI tool that sends messages between AI agent TUIs running in tmu
 cmd/                    CLI layer (cobra commands)
   root.go               Root command, global flags, default-to-send
   send.go               Send command — orchestrates messenger.Send()
+  answer.go             Answer command — orchestrates answerer.Answer()
   list.go               List command — pane discovery and state display
 
 internal/
@@ -28,6 +29,14 @@ internal/
     messenger.go        Send() orchestrator, decomposed into pipeline steps
     typing.go           Typing detection and lull waiting
     verify.go           Buffer and delivery verification
+
+  modal/                AskUserQuestion picker parsing (pure)
+    askquestion.go      Classify a frame, read the question, match an option by text
+
+  answerer/             Modal answer state machine
+    answer.go           Answer() orchestrator: classify, plan, refuse
+    keys.go             The keystroke sequence, and what it re-reads between presses
+    outcome.go          Refused / aborted / timeout classification for the event log
 
   format/               Message formatting (pure)
     message.go          Header + respond instructions
@@ -48,6 +57,49 @@ agent-msg -t target "msg"
       → verifyAndSubmit: confirm in buffer (5 retries), Enter, confirm delivered
   → restorePrompt: re-type saved content
 ```
+
+## Answer State Machine
+
+```
+agent-msg answer -t target "Option" --note "..."
+  → resolveAndClassify: validate target, require the registry to say "input needed",
+                        require the frame's footer to say question picker
+  → planAnswer: refuse multi-question, match the option by TEXT, refuse if a note
+                was given and the picker has no note field
+  → [dry-run exits here — nothing has been pressed]
+  → AcquireTargetLock (shared with send: same pane, same convention)
+  → deliver:
+      → confirmUnchanged: re-read, abort if the fingerprint moved
+      → focusTarget: one arrow press at a time, re-reading between
+      → attachNote: n → type → verify on screen → Esc → verify the note survived
+                    (failure here clears the field and aborts; Enter is never reached)
+      → confirmUnchanged: re-read once more
+      → submit: Enter — the only irreversible press
+      → confirmLanded: the picker closed AND the transcript names the option
+```
+
+Every refusal happens before a keystroke. Every abort happens before Enter.
+
+### Why two signals
+
+Neither the screen nor the registry is sufficient alone, and they fail differently:
+
+| Dialog | Footer | Registry `waitingFor` |
+|---|---|---|
+| AskUserQuestion picker | `Enter to select · ↑/↓ to navigate · …` | `input needed` |
+| Permission prompt | `Esc to cancel · Tab to amend · ctrl+e to explain` | `permission prompt` |
+| `/model` | `Enter to set as default · s to use this session only · …` | `dialog open` |
+| Rewind menu | its own | *(reports idle)* |
+
+Classification reads the frame's **last non-empty line** rather than scanning the whole
+capture. A dialog owns that line and scrollback cannot reach it — which is the failure
+mode `profile`'s whole-capture approval regex has had twice, where an agent's own prose
+matched and a pane spent days refusing sends over it.
+
+`internal/modal` deliberately does not reuse `profile.extractPromptArea` or its state
+regexes. Those answer "may anything be typed here?" and answer it loosely on purpose, so
+an ambiguous frame degrades toward refusing. This needs the opposite: a positive
+identification, where an ambiguous frame is not answerable at all.
 
 ## TUI Profile System
 

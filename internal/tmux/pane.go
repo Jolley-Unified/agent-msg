@@ -14,6 +14,10 @@ const (
 	// KeyClearLine empties an input buffer without any modal side effect, which is what
 	// makes it the right way to clear a prompt — see ClaudeCode.ClearInputKeys.
 	KeyClearLine = "C-u"
+	// KeyUp and KeyDown move a dialog's selection cursor. Claude Code's pickers clamp at
+	// both ends rather than wrapping, so a caller counts its own steps.
+	KeyUp   = "Up"
+	KeyDown = "Down"
 )
 
 // PaneInfo holds metadata about a tmux pane.
