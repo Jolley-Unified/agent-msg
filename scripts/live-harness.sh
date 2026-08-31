@@ -90,10 +90,19 @@ until tmux capture-pane -p -t "$target" 2>/dev/null | grep -q 'ctx:'; do
         exit 1
     }
     frame=$(tmux capture-pane -p -t "$target" 2>/dev/null)
-    if grep -qi "trust this folder" <<<"$frame"; then
-        # Escape here means "No, exit" — it would kill the session this is trying to
-        # start. The directory is a scratch dir this script just created.
-        tmux send-keys -t "$target" Enter
+    if grep -qi "I trust this folder" <<<"$frame"; then
+        # Matched on the option text rather than the prose around it. The prose is copy and
+        # has been reworded once already; when the match misses, the Esc fallback below
+        # answers this dialog "No, exit" and kills the session this is trying to start.
+        #
+        # Enter alone is not safe either — the cursor starts on "No, exit". So move to the
+        # affirmative option, confirm the cursor is on it, and only then confirm. The
+        # directory is a scratch dir this script just created.
+        tmux send-keys -t "$target" Down
+        sleep 1
+        if tmux capture-pane -p -t "$target" | grep -q "❯ *Yes, I trust this folder"; then
+            tmux send-keys -t "$target" Enter
+        fi
     elif grep -qiE 'esc to (cancel|keep)' <<<"$frame"; then
         tmux send-keys -t "$target" Escape
     fi
