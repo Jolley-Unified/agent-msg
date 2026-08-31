@@ -79,7 +79,11 @@ func (ac *answerContext) confirmReadyToCommit() (int, error) {
 		return 0, err
 	}
 	focused, ok := q.Focused()
-	if !ok || focused.Label != ac.target.Label {
+	if !ok {
+		return 0, abortedf("no option on %s shows the cursor any more; nothing was selected",
+			ac.opts.Target)
+	}
+	if focused.Label != ac.target.Label {
 		return 0, abortedf("the cursor on %s moved off %q before it could be selected "+
 			"(it is on %q); nothing was selected",
 			ac.opts.Target, ac.target.Label, focused.Label)

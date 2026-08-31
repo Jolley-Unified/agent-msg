@@ -56,6 +56,20 @@ interrupt_count() {
     tmux capture-pane -p -t "$target" 2>/dev/null | grep -c "Interrupted"
 }
 
+# refuses runs a command expected to refuse, and reports whether it both exited non-zero
+# and said which rule fired.
+#
+# The output is captured before it is matched, never piped into grep. `set -o pipefail`
+# makes a pipeline inherit the refusing binary's non-zero exit, so `$BIN send … | grep
+# refus` reports failure exactly when the refusal worked — a check that is loudest when
+# the property it guards is intact.
+refuses() {
+    local out rc
+    out=$("$@" 2>&1)
+    rc=$?
+    (( rc != 0 )) && grep -qi "refus" <<<"$out"
+}
+
 # capture_prompt returns what the pane currently shows in its input area.
 capture_prompt() {
     tmux capture-pane -p -t "$target" 2>/dev/null | awk '/^❯/{last=$0} END{print last}'
@@ -184,7 +198,7 @@ info "5. a dialog is refused"
 # so refusing it depends entirely on the scrape.
 tmux send-keys -t "$target" Escape; sleep 1; tmux send-keys -t "$target" Escape; sleep 2
 if tmux capture-pane -p -t "$target" | grep -qi "rewind"; then
-    if "$BIN" send -t "$target" --raw --timeout 5 "this must not be delivered" 2>&1 | grep -qi "refus"; then
+    if refuses "$BIN" send -t "$target" --raw --timeout 5 "this must not be delivered"; then
         ok "send into the rewind menu was refused"
     else
         bad "send into the rewind menu was NOT refused"
@@ -211,12 +225,12 @@ if tmux capture-pane -p -t "$target" | grep -q "n to add notes"; then
     # --transport tmux, because that is the path with the refusal on it. The peer socket
     # queues into a session sitting on a dialog by design: a queued message cannot answer
     # one. prefix+e sends "/exit", a slash command, which forces this same path.
-    if "$BIN" send -t "$target" --transport tmux --raw --timeout 5 "must not be typed" 2>&1 | grep -qi "refus"; then
+    if refuses "$BIN" send -t "$target" --transport tmux --raw --timeout 5 "must not be typed"; then
         ok "send into a question picker was refused"
     else
         bad "send into a question picker was NOT refused — prefix+e would answer dialogs"
     fi
-    if "$BIN" send -t "$target" --raw --timeout 5 "/exit" 2>&1 | grep -qi "refus"; then
+    if refuses "$BIN" send -t "$target" --raw --timeout 5 "/exit"; then
         ok "the slash command prefix+e sends was refused"
     else
         bad "'/exit' into a question picker was NOT refused"
