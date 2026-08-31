@@ -52,13 +52,39 @@ func (ac *answerContext) deliver() error {
 			return err
 		}
 	}
-	if err := ac.confirmUnchanged(); err != nil {
+	landed, err := ac.confirmReadyToCommit()
+	if err != nil {
 		return err
 	}
 	if err := ac.submit(); err != nil {
 		return err
 	}
-	return ac.confirmLanded()
+	return ac.confirmLanded(landed)
+}
+
+// confirmReadyToCommit is the last look before the irreversible press, and the only one
+// that also checks where the cursor is.
+//
+// The fingerprint deliberately ignores cursor position — this verb moves it itself — so
+// nothing before this point would notice the cursor moving for any other reason. Several
+// hundred milliseconds pass between focusing an option and selecting it, and a human at
+// the real pane can spend them pressing an arrow key. Enter would then select whatever
+// they moved to, under this tool's name.
+//
+// It also counts how many times the chosen label already appears as an answer in the
+// visible scrollback, so the check afterwards looks for a new one rather than any one.
+func (ac *answerContext) confirmReadyToCommit() (int, error) {
+	q, capture, err := ac.reread()
+	if err != nil {
+		return 0, err
+	}
+	focused, ok := q.Focused()
+	if !ok || focused.Label != ac.target.Label {
+		return 0, abortedf("the cursor on %s moved off %q before it could be selected "+
+			"(it is on %q); nothing was selected",
+			ac.opts.Target, ac.target.Label, focused.Label)
+	}
+	return ac.countAnswered(capture), nil
 }
 
 // reread re-parses the picker, insisting it is still the same one that was planned
@@ -68,31 +94,37 @@ func (ac *answerContext) deliver() error {
 // than once at the start. An AskUserQuestion modal has been observed changing content
 // between two reads seconds apart; a stale read plus a blind keystroke answers a question
 // nobody asked.
-func (ac *answerContext) reread() (*modal.Question, error) {
+func (ac *answerContext) reread() (*modal.Question, string, error) {
 	capture, err := ac.capture()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if kind := modal.Classify(capture); kind != modal.DialogQuestion {
-		return nil, abortedf("the question picker on %s is gone (now: %s); "+
+		return nil, "", abortedf("the question picker on %s is gone (now: %s); "+
 			"nothing was selected", ac.opts.Target, kind)
 	}
 	q, err := modal.Parse(capture)
 	if err != nil {
-		return nil, abortedf("the picker on %s became unreadable mid-answer (%v); "+
+		return nil, "", abortedf("the picker on %s became unreadable mid-answer (%v); "+
 			"nothing was selected", ac.opts.Target, err)
 	}
 	if q.Fingerprint() != ac.question.Fingerprint() {
-		return nil, abortedf("the picker on %s changed between reads — it now asks %q; "+
+		return nil, "", abortedf("the picker on %s changed between reads — it now asks %q; "+
 			"nothing was selected. Re-read it and answer again",
 			ac.opts.Target, q.Prompt)
 	}
-	return q, nil
+	return q, capture, nil
+}
+
+// rereadPicker drops the frame, for the callers that only want the parsed picker.
+func (ac *answerContext) rereadPicker() (*modal.Question, error) {
+	q, _, err := ac.reread()
+	return q, err
 }
 
 // confirmUnchanged re-reads purely to assert the modal is still the planned one.
 func (ac *answerContext) confirmUnchanged() error {
-	_, err := ac.reread()
+	_, _, err := ac.reread()
 	return err
 }
 
@@ -105,7 +137,7 @@ func (ac *answerContext) confirmUnchanged() error {
 func (ac *answerContext) focusTarget() error {
 	budget := 2*len(ac.question.Options) + 4
 	for step := 0; step < budget; step++ {
-		q, err := ac.reread()
+		q, err := ac.rereadPicker()
 		if err != nil {
 			return err
 		}
@@ -140,7 +172,7 @@ func (ac *answerContext) attachNote() error {
 	if err := ac.press(keyNoteOpen); err != nil {
 		return err
 	}
-	q, err := ac.reread()
+	q, err := ac.rereadPicker()
 	if err != nil {
 		return err
 	}
@@ -155,7 +187,7 @@ func (ac *answerContext) attachNote() error {
 		return err
 	}
 
-	q, err = ac.reread()
+	q, err = ac.rereadPicker()
 	if err != nil {
 		return err
 	}
@@ -173,7 +205,7 @@ func (ac *answerContext) typeNote() error {
 	}
 	time.Sleep(settleDelay)
 
-	q, err := ac.reread()
+	q, err := ac.rereadPicker()
 	if err != nil {
 		return err
 	}
@@ -285,8 +317,7 @@ func (ac *answerContext) submit() error {
 // "The keystrokes were sent" is a claim about this process; "the modal closed and the
 // transcript names the option" is a fact about the target. Only the second is worth
 // reporting to a caller who will act on it.
-func (ac *answerContext) confirmLanded() error {
-	want := strings.Join(strings.Fields(ac.target.Label), " ")
+func (ac *answerContext) confirmLanded(before int) error {
 	var lastKind modal.DialogKind
 	for attempt := 0; attempt < verifyAttempts; attempt++ {
 		time.Sleep(verifyInterval)
@@ -298,7 +329,7 @@ func (ac *answerContext) confirmLanded() error {
 		if lastKind == modal.DialogQuestion {
 			continue
 		}
-		if strings.Contains(collapse(capture), "→ "+want) {
+		if ac.countAnswered(capture) > before {
 			logVerbose(ac.opts.Verbose, "confirmed: the picker closed on %q", ac.target.Label)
 			return nil
 		}
@@ -313,6 +344,15 @@ func (ac *answerContext) confirmLanded() error {
 	}
 	return fmt.Errorf("the picker on %s closed but the transcript never showed it "+
 		"answering with %q; what landed is unconfirmed", ac.opts.Target, ac.target.Label)
+}
+
+// countAnswered counts how many times the frame shows the chosen option as an answer.
+//
+// Counted rather than tested for presence: the same question can be asked twice in one
+// session, and the earlier answer stays in the visible scrollback. Testing for presence
+// would read that one and confirm a selection this relay never made.
+func (ac *answerContext) countAnswered(capture string) int {
+	return strings.Count(collapse(capture), "→ "+collapse(ac.target.Label))
 }
 
 // press sends one key and lets the TUI repaint.

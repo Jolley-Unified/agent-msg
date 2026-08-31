@@ -440,13 +440,19 @@ func hasOptionLines(body []string) bool {
 
 // parseTabs reads the per-question headers off a multi-question tab bar, which renders as
 // "←  ☐ Scope  ☐ Reviewer  ☐ Submit  ✔ Submit  →".
+// A tab already answered renders under a second marker alongside its unanswered form, so
+// names are deduplicated: the same header twice reads as a parsing bug to whoever is
+// handed the refusal that lists them.
 func parseTabs(line string) []string {
 	var headers []string
+	seen := map[string]bool{}
 	for _, part := range tabMarker.Split(line, -1) {
 		part = strings.TrimSpace(strings.Trim(part, "←→ "))
-		if part != "" {
-			headers = append(headers, part)
+		if part == "" || seen[part] {
+			continue
 		}
+		seen[part] = true
+		headers = append(headers, part)
 	}
 	return headers
 }

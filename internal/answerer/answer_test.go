@@ -214,3 +214,62 @@ func TestAPickerStillOpenAfterEnterIsNotReportedAsAnswered(t *testing.T) {
 		t.Fatal("Answer() reported success while the picker was still on screen")
 	}
 }
+
+// Between focusing an option and selecting it, a human at the pane can press an arrow key.
+// The fingerprint deliberately ignores the cursor, so nothing else in the pipeline would
+// notice — and Enter would then select their option under this tool's name.
+func TestACursorMovedByAHumanBeforeEnterSelectsNothing(t *testing.T) {
+	moved := strings.NewReplacer(
+		"❯ 2. Write-behind cache", "  2. Write-behind cache",
+		"  3. No cache", "❯ 3. No cache",
+	).Replace(pickerFocused)
+	if moved == pickerFocused {
+		t.Fatal("fixture did not change: the cursor markers are not where this test expects")
+	}
+
+	pane := &fakePane{frames: []string{pickerFocused, pickerFocused, pickerFocused, moved}}
+	stubPane(t, pane)
+
+	_, err := Answer(Options{
+		Target:  "test:0.0",
+		Option:  "Write-behind cache",
+		Timeout: 10 * time.Second,
+	})
+	if err == nil {
+		t.Fatal("Answer() succeeded after the cursor moved off the matched option")
+	}
+	if !strings.Contains(err.Error(), "moved off") {
+		t.Errorf("error %q does not name the rule that fired", err)
+	}
+	if pane.pressed(tmux.KeyEnter) {
+		t.Fatal("Enter was pressed with the cursor on an option nobody chose")
+	}
+}
+
+// The same question asked twice leaves the first answer in the visible scrollback. A
+// verification that tests for the label's presence reads that one and confirms a selection
+// this relay never made.
+func TestAnOldAnswerInScrollbackDoesNotConfirmThisOne(t *testing.T) {
+	const stale = "  ⎿  → Write-behind cache\n"
+	picker := strings.Replace(pickerFocused, "  Nothing else.\n", "  Nothing else.\n"+stale, 1)
+	closed := strings.Replace(idleAfterAnswer, "  Ran 1 shell command\n", stale, 1)
+	if picker == pickerFocused || closed == idleAfterAnswer {
+		t.Fatal("fixtures did not change: the stale answer was never planted")
+	}
+
+	pane := &fakePane{frames: []string{picker, picker, picker, picker, closed}}
+	stubPane(t, pane)
+
+	_, err := Answer(Options{
+		Target:  "test:0.0",
+		Option:  "Write-behind cache",
+		Timeout: 30 * time.Second,
+	})
+	if err == nil {
+		t.Fatal("Answer() reported success off an answer that was already on screen " +
+			"before it pressed anything")
+	}
+	if !strings.Contains(err.Error(), "unconfirmed") {
+		t.Errorf("error %q does not tell the caller what landed is unconfirmed", err)
+	}
+}
