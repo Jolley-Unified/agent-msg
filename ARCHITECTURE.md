@@ -73,9 +73,12 @@ agent-msg answer -t target "Option" --note "..."
       → focusTarget: one arrow press at a time, re-reading between
       → attachNote: n → type → verify on screen → Esc → verify the note survived
                     (failure here clears the field and aborts; Enter is never reached)
-      → confirmUnchanged: re-read once more
+      → confirmReadyToCommit: re-read once more, and assert the cursor is still on
+                              the matched option — the fingerprint ignores the cursor,
+                              so this is the only check a human moving it would trip
       → submit: Enter — the only irreversible press
-      → confirmLanded: the picker closed AND the transcript names the option
+      → confirmLanded: the picker closed AND the transcript shows one MORE answer
+                       naming the option than it did before Enter
 ```
 
 Every refusal happens before a keystroke. Every abort happens before Enter.

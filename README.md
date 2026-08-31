@@ -169,9 +169,16 @@ to the option list, where `Enter` selects. `Esc` at the option list is never sen
 cancels the picker, which the session receives as an answer.
 
 The frame is re-read before every press and again before the one that commits; a picker
-whose question, options or note support changed is abandoned rather than answered. After
-`Enter`, the pane is re-captured to confirm the picker closed *and* that the transcript
-names the expected option. "The keystrokes were sent" is not a result.
+whose question, options or note support changed is abandoned rather than answered. That
+last read also checks *where the cursor is*, which none of the earlier ones do — the
+fingerprint deliberately ignores cursor position, so a human pressing an arrow key at the
+pane during the half-second before `Enter` is invisible to every other check.
+
+After `Enter`, the pane is re-captured to confirm the picker closed *and* that the
+transcript shows one **more** answer naming the option than it did beforehand. Counted
+rather than tested for presence: ask the same question twice in one session and the first
+answer is still in the visible scrollback, where a presence test reads it and confirms a
+selection that never landed. "The keystrokes were sent" is not a result.
 
 A note field is only offered when the tool call gave its options previews. On a picker
 without one, `--note` refuses before pressing anything.
