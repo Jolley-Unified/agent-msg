@@ -56,6 +56,20 @@ interrupt_count() {
     tmux capture-pane -p -t "$target" 2>/dev/null | grep -c "Interrupted"
 }
 
+# refuses runs a command expected to refuse, and reports whether it both exited non-zero
+# and said which rule fired.
+#
+# The output is captured before it is matched, never piped into grep. `set -o pipefail`
+# makes a pipeline inherit the refusing binary's non-zero exit, so `$BIN send … | grep
+# refus` reports failure exactly when the refusal worked — a check that is loudest when
+# the property it guards is intact.
+refuses() {
+    local out rc
+    out=$("$@" 2>&1)
+    rc=$?
+    (( rc != 0 )) && grep -qi "refus" <<<"$out"
+}
+
 # capture_prompt returns what the pane currently shows in its input area.
 capture_prompt() {
     tmux capture-pane -p -t "$target" 2>/dev/null | awk '/^❯/{last=$0} END{print last}'
@@ -90,10 +104,19 @@ until tmux capture-pane -p -t "$target" 2>/dev/null | grep -q 'ctx:'; do
         exit 1
     }
     frame=$(tmux capture-pane -p -t "$target" 2>/dev/null)
-    if grep -qi "trust this folder" <<<"$frame"; then
-        # Escape here means "No, exit" — it would kill the session this is trying to
-        # start. The directory is a scratch dir this script just created.
-        tmux send-keys -t "$target" Enter
+    if grep -qi "I trust this folder" <<<"$frame"; then
+        # Matched on the option text rather than the prose around it. The prose is copy and
+        # has been reworded once already; when the match misses, the Esc fallback below
+        # answers this dialog "No, exit" and kills the session this is trying to start.
+        #
+        # Enter alone is not safe either — the cursor starts on "No, exit". So move to the
+        # affirmative option, confirm the cursor is on it, and only then confirm. The
+        # directory is a scratch dir this script just created.
+        tmux send-keys -t "$target" Down
+        sleep 1
+        if tmux capture-pane -p -t "$target" | grep -q "❯ *Yes, I trust this folder"; then
+            tmux send-keys -t "$target" Enter
+        fi
     elif grep -qiE 'esc to (cancel|keep)' <<<"$frame"; then
         tmux send-keys -t "$target" Escape
     fi
@@ -136,8 +159,8 @@ for i in $(seq 1 "$ROUNDS"); do
         echo "    round $i left its own message in the prompt: $prompt"
     fi
 done
-(( delivered == ROUNDS )) && ok "$delivered/$ROUNDS delivered" || bad "$delivered/$ROUNDS delivered"
-(( corrupted == 0 )) && ok "prompt buffer clean after every round" || bad "$corrupted/$ROUNDS rounds left prompt residue"
+if (( delivered == ROUNDS )); then ok "$delivered/$ROUNDS delivered"; else bad "$delivered/$ROUNDS delivered"; fi
+if (( corrupted == 0 )); then ok "prompt buffer clean after every round"; else bad "$corrupted/$ROUNDS rounds left prompt residue"; fi
 
 info "3. a busy target is waited for, not interrupted"
 interrupts_before=$(interrupt_count)
@@ -175,7 +198,7 @@ info "5. a dialog is refused"
 # so refusing it depends entirely on the scrape.
 tmux send-keys -t "$target" Escape; sleep 1; tmux send-keys -t "$target" Escape; sleep 2
 if tmux capture-pane -p -t "$target" | grep -qi "rewind"; then
-    if "$BIN" send -t "$target" --raw --timeout 5 "this must not be delivered" 2>&1 | grep -qi "refus"; then
+    if refuses "$BIN" send -t "$target" --raw --timeout 5 "this must not be delivered"; then
         ok "send into the rewind menu was refused"
     else
         bad "send into the rewind menu was NOT refused"
@@ -185,7 +208,51 @@ else
     echo "  (could not open the rewind menu; skipping)"
 fi
 
-info "6. concurrent senders do not interleave"
+info "6. a question picker is refused by send and answered by answer"
+# The dialog `answer` exists for, and the one prefix+e is most likely to meet: unlike the
+# rewind menu it is raised by the agent's own work, so it turns up mid-task. send must go
+# on refusing it now that a verb exists which answers it.
+wait_idle 120
+"$BIN" send -t "$target" --raw --timeout 180 \
+    'Call the AskUserQuestion tool with ONE question: header "Fruit", question "Pick a fruit", options "Apple" and "Banana", each with a description AND a short preview. Do nothing else.' \
+    >/dev/null 2>&1
+deadline=$((SECONDS + 120))
+until tmux capture-pane -p -t "$target" | grep -q "n to add notes"; do
+    (( SECONDS < deadline )) || break
+    sleep 3
+done
+if tmux capture-pane -p -t "$target" | grep -q "n to add notes"; then
+    # --transport tmux, because that is the path with the refusal on it. The peer socket
+    # queues into a session sitting on a dialog by design: a queued message cannot answer
+    # one. prefix+e sends "/exit", a slash command, which forces this same path.
+    if refuses "$BIN" send -t "$target" --transport tmux --raw --timeout 5 "must not be typed"; then
+        ok "send into a question picker was refused"
+    else
+        bad "send into a question picker was NOT refused — prefix+e would answer dialogs"
+    fi
+    if refuses "$BIN" send -t "$target" --raw --timeout 5 "/exit"; then
+        ok "the slash command prefix+e sends was refused"
+    else
+        bad "'/exit' into a question picker was NOT refused"
+    fi
+
+    if "$BIN" answer -t "$target" "Banana" --note "only if it is ripe" 2>&1 | grep -q "Banana"; then
+        ok "answer relayed the option and its note"
+    else
+        bad "answer failed against a live question picker"
+    fi
+    sleep 3
+    if tmux capture-pane -p -t "$target" | grep -q "→ Banana"; then
+        ok "the session recorded the option, not a notes-only answer"
+    else
+        bad "the session did not record Banana as the chosen option"
+    fi
+else
+    echo "  (could not raise a question picker; skipping)"
+fi
+wait_idle 120
+
+info "7. concurrent senders do not interleave"
 wait_idle 90
 interrupts_before=$(interrupt_count)
 for i in 1 2 3; do

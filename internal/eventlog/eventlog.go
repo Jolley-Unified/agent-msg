@@ -49,6 +49,11 @@ const (
 	// log until the split made "did the resume fire, and why not?" unanswerable from
 	// the file self-compact tells the agent to watch.
 	KindResume Kind = "resume"
+
+	// KindAnswer is one relayed decision into an AskUserQuestion picker. Kept separate
+	// from KindSend because the two have different failure modes and only one of them
+	// can answer a dialog — counting them together would hide exactly that.
+	KindAnswer Kind = "answer"
 )
 
 // Event is one line of the log.
@@ -72,6 +77,12 @@ type Event struct {
 	Raw           bool   `json:"raw,omitempty"`
 	Forced        bool   `json:"forced,omitempty"`
 	Transport     string `json:"transport,omitempty"`
+
+	// Answer fields. Noted records that a note rode along, never the note itself: it is
+	// a human's steer on a live decision and belongs in the session, not in a log file
+	// that outlives it.
+	Option string `json:"option,omitempty"`
+	Noted  bool   `json:"noted,omitempty"`
 
 	// Guard fields. Alive is a pointer so that "the sidecar's process is gone" is
 	// distinguishable from "this line is not about a sidecar".
