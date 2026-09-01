@@ -64,9 +64,11 @@ session sitting on a dialog, because a queued message cannot answer one.`,
 				// and it would silently fall back to the interactive 30s default, which
 				// for the resume hook means giving up on a pane that is merely still
 				// finishing its post-compaction turn.
+				// Inserted after the subcommand, never appended: an argv that ends
+				// with `-- /goal ...` would take an appended flag as message text.
 				args := os.Args[1:]
 				if !cmd.Flags().Changed("timeout") {
-					args = append(args, "--timeout", strconv.Itoa(detachDefaultTimeout))
+					args = append(args[:1:1], append([]string{"--timeout", strconv.Itoa(detachDefaultTimeout)}, args[1:]...)...)
 				}
 				return spawnDetached(args)
 			}
