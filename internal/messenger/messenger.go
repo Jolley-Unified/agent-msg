@@ -2,6 +2,7 @@ package messenger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -13,14 +14,13 @@ import (
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 )
 
-const (
-	// readyPollInterval is how often the target's state is re-checked while waiting.
-	readyPollInterval = 500 * time.Millisecond
+// readyPollInterval is how often the target's state is re-checked while waiting.
+const readyPollInterval = 500 * time.Millisecond
 
-	// clearSettleDelay gives the TUI time to repaint after the clear keystroke, so the
-	// verification capture reflects the cleared state rather than the previous frame.
-	clearSettleDelay = 150 * time.Millisecond
-)
+// clearSettleDelay gives the TUI time to repaint after the clear keystroke, so the
+// verification capture reflects the cleared state rather than the previous frame. A
+// variable so tests can shrink it.
+var clearSettleDelay = 150 * time.Millisecond
 
 // SendOptions configures a message send operation.
 type SendOptions struct {
@@ -414,37 +414,102 @@ func (sc *sendContext) formatMessage() {
 	sc.result.MessageSent = format.FormatMessage(source, sc.opts.Target, sc.opts.Message, sc.opts.Respond)
 }
 
+// injectAttempts is how many times a message is typed before the send is called failed.
+const injectAttempts = 2
+
 // injectAndVerify clears input, types the message, verifies, submits, and verifies delivery.
 //
 // Anything that fails after the message has been typed leaves it sitting in the target's
 // prompt, where it is worse than a failed send: the next thing the user types is appended
 // to a message they never wrote, and the next send saves the whole mess as "their" prompt
 // content. So a failure past that point takes the buffer back to empty on its way out.
+//
+// A message that never showed up in the buffer is typed once more. The case is a pane
+// caught mid-repaint — a turn that just ended is still drawing its last message and running
+// its Stop hooks — where the keystrokes land but the capture lags behind them. Nothing was
+// submitted, so typing again is safe once the first copy is cleared. A failure after Enter
+// is not retried: text still showing may be a slow repaint of a message that did go, and
+// sending it twice is worse than reporting it once.
 func (sc *sendContext) injectAndVerify() error {
 	if err := sc.clearInput(); err != nil {
 		return err
 	}
-	if err := sc.typeMessage(); err != nil {
-		return err
+	for attempt := 1; ; attempt++ {
+		if err := sc.typeMessage(); err != nil {
+			return err
+		}
+		err := sc.verifyAndSubmit()
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errNotInBuffer) || attempt >= injectAttempts {
+			sc.abandonInjection()
+			return err
+		}
+		logVerbose(sc.opts.Verbose, "attempt %d/%d: %v; clearing and typing again", attempt, injectAttempts, err)
+		_, cleared, clearErr := sc.clearUntilEmpty("")
+		if clearErr != nil {
+			sc.result.SavedPrompt = ""
+			return clearErr
+		}
+		if !cleared {
+			sc.result.SavedPrompt = ""
+			return err
+		}
 	}
-	if err := sc.verifyAndSubmit(); err != nil {
-		sc.abandonInjection()
-		return err
-	}
-	return nil
 }
 
 // abandonInjection clears a message that was typed but never submitted. Best effort by
 // nature — it is already running on the failure path — so problems are logged, not raised.
 func (sc *sendContext) abandonInjection() {
 	logVerbose(sc.opts.Verbose, "send failed after injection, clearing the stranded message")
-	for _, key := range sc.prof.ClearInputKeys() {
-		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
-			logVerbose(sc.opts.Verbose, "could not clear stranded message: %v", err)
-			return
-		}
+	if _, cleared, err := sc.clearUntilEmpty(""); err != nil {
+		logVerbose(sc.opts.Verbose, "could not clear stranded message: %v", err)
+	} else if !cleared {
+		logVerbose(sc.opts.Verbose, "prompt still changing after %d clears; giving up", maxClearPresses)
 	}
 	sc.result.SavedPrompt = "" // nothing to restore on top of a buffer we just abandoned
+}
+
+// maxClearPresses bounds clearUntilEmpty. Claude Code's clear key deletes one visual line,
+// so a wrapped message needs a press per line it wrapped to; twenty covers anything under
+// the paste threshold on the narrowest pane in use, and stops a pane that redraws something
+// new after every press from being hammered forever.
+const maxClearPresses = 20
+
+// clearUntilEmpty presses the clear key until the prompt reads empty or a press changes
+// nothing, and reports the text left showing and whether the buffer is clear. before is
+// the prompt's content ahead of the first press, "" when unknown; a first press that leaves
+// it reading before changed nothing.
+//
+// One press is not enough. In Claude Code, C-u kills one visual line, and a message the pane
+// wrapped leaves every line but the last behind — the "/goal … naming the" fragment found
+// stranded in a worker's input box on 2026-09-02 was exactly that: the send's own cleanup
+// had deleted the word "blocker" and called the buffer clear.
+//
+// A press that changes nothing counts as clear because of what Claude Code draws once the
+// buffer empties: a suggested next message, in the place and style of typed text. Pressing
+// again would not change that either.
+func (sc *sendContext) clearUntilEmpty(before string) (string, bool, error) {
+	previous := before
+	for press := 0; press < maxClearPresses; press++ {
+		for _, key := range sc.prof.ClearInputKeys() {
+			if err := tmux.SendKey(sc.opts.Target, key); err != nil {
+				return "", false, fmt.Errorf("clear input: %w", err)
+			}
+		}
+		time.Sleep(clearSettleDelay)
+		capture, err := sc.captureFunc()
+		if err != nil {
+			return "", false, fmt.Errorf("verify cleared: %w", err)
+		}
+		remaining := sc.prof.ParsePromptContent(capture)
+		if remaining == "" || (previous != "" && remaining == previous) {
+			return remaining, true, nil
+		}
+		previous = remaining
+	}
+	return previous, false, nil
 }
 
 // clearInput empties the prompt so the message can be typed into a clean buffer, and
@@ -456,8 +521,8 @@ func (sc *sendContext) abandonInjection() {
 // type Claude's own suggestion into the user's input box, where it compounds: the next
 // send saves it again, now as real text.
 //
-// Clearing settles it empirically: text that is unchanged by an Escape was never in the
-// buffer to begin with. The comparison is against what was saved, not against empty —
+// Clearing settles it empirically: text that is unchanged by the first clear was never in
+// the buffer to begin with. The comparison is against what was saved, not against empty —
 // Claude Code draws a fresh suggestion as soon as the buffer empties, so "the prompt is
 // non-empty afterwards" would throw away perfectly real text the user had typed.
 func (sc *sendContext) clearInput() error {
@@ -465,22 +530,20 @@ func (sc *sendContext) clearInput() error {
 		return nil
 	}
 	logVerbose(sc.opts.Verbose, "clearing input")
-	for _, key := range sc.prof.ClearInputKeys() {
-		if err := tmux.SendKey(sc.opts.Target, key); err != nil {
-			return fmt.Errorf("clear input: %w", err)
-		}
-	}
-	time.Sleep(clearSettleDelay)
-
-	capture, err := sc.captureFunc()
+	remaining, cleared, err := sc.clearUntilEmpty(sc.result.SavedPrompt)
 	if err != nil {
-		return fmt.Errorf("verify cleared: %w", err)
+		return err
 	}
-	if remaining := sc.prof.ParsePromptContent(capture); remaining == sc.result.SavedPrompt {
+	if remaining == sc.result.SavedPrompt {
 		logVerbose(sc.opts.Verbose,
 			"prompt still shows %q after clearing — rendered text, not input; will not restore",
 			format.Truncate(remaining, 50))
 		sc.result.SavedPrompt = ""
+		return nil
+	}
+	if !cleared {
+		return fmt.Errorf("prompt still not empty after %d clears (shows %q)",
+			maxClearPresses, format.Truncate(remaining, 50))
 	}
 	return nil
 }
@@ -529,12 +592,23 @@ func (sc *sendContext) verifyAndSubmit() error {
 	return nil
 }
 
-const (
-	bufferVerifyAttempts = 5
+// Attempts × interval is how long a typed message gets to show up in the prompt before the
+// send is called failed. Variables, not constants, so tests can shrink the wait.
+//
+// Five seconds for keystrokes, up from one. A pane whose turn has just ended is still
+// drawing that turn's last message and running its Stop hooks, and on 2026-09-02 a session
+// 471 messages deep took longer than a second to repaint — the keystrokes had landed, the
+// capture had not caught up, and the send abandoned a message that was right there.
+var (
+	bufferVerifyAttempts = 25
 	bufferVerifyInterval = 200 * time.Millisecond
 	pasteVerifyAttempts  = 15
 	pasteVerifyInterval  = 300 * time.Millisecond
 )
+
+// errNotInBuffer is the buffer-verify failure: the message was typed but never showed up in
+// the prompt, so nothing has been submitted. The one failure injectAndVerify types again.
+var errNotInBuffer = errors.New("message not found in prompt buffer after injection")
 
 func (sc *sendContext) waitForBufferVerification() error {
 	attempts := bufferVerifyAttempts
@@ -563,7 +637,7 @@ func (sc *sendContext) waitForBufferVerification() error {
 		}
 		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, attempts)
 	}
-	return fmt.Errorf("message not found in prompt buffer after injection")
+	return errNotInBuffer
 }
 
 // restorePrompt re-types the saved prompt content if any was captured.

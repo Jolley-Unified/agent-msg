@@ -52,9 +52,10 @@ agent-msg -t target "msg"
   → captureAndFormat: save prompt content, build formatted message
   → [dry-run exits here]
   → injectAndVerify:
-      → clearInput: Escape key if prompt has content
+      → clearInput: C-u until the prompt is empty (one press per visual line)
       → typeMessage: send-keys -l with formatted message
-      → verifyAndSubmit: confirm in buffer (5 retries), Enter, confirm delivered
+      → verifyAndSubmit: confirm in buffer (up to 5s), Enter, confirm delivered
+        (not in buffer → clear until empty, type once more; failure after Enter is never retyped)
   → restorePrompt: re-type saved content
 ```
 
