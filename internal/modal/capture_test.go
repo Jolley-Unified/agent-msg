@@ -201,6 +201,23 @@ func TestParseReadsAnAnsweredTabAsAnswered(t *testing.T) {
 	}
 }
 
+// Header is what a relay reports back as the question it answered, so on a multi-question
+// call it has to name the tab actually on screen. The capture pins which one that is: its
+// bar reads "☒ Scope ☐ Reviewer ☐ Timing" and the question under it is Reviewer's.
+func TestTheHeaderNamesTheTabOnScreenNotTheFirstOne(t *testing.T) {
+	q, err := Parse(loadCapture(t, "live-04-multi-question-after.txt"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	if q.Prompt != "Who reviews it?" {
+		t.Fatalf("the capture shows %q, so it no longer pins the focused tab", q.Prompt)
+	}
+	if q.Header != "Reviewer" {
+		t.Errorf("Header = %q, want %q — the answered tab is being reported", q.Header, "Reviewer")
+	}
+}
+
 // The footer anchor was loosened so a composer rendering below a dialog stops hiding it.
 // This is what that loosening could have cost: the same composer below an APPROVAL gate,
 // where reading further up the frame must still find the gate and still refuse.

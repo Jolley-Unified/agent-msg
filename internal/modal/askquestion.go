@@ -91,7 +91,7 @@ type Tab struct {
 
 // Question is a parsed AskUserQuestion picker.
 type Question struct {
-	Header  string   // the question's short label, e.g. "Approach"
+	Header  string   // the focused question's short label, e.g. "Approach"
 	Tabs    []Tab    // every question in the call, when it carries several
 	Prompt  string   // the question itself
 	Options []Option // real choices only; meta entries are dropped
@@ -145,9 +145,7 @@ func Parse(capture string) (*Question, error) {
 	}
 	if q.Multi {
 		q.Tabs = parseTabs(headerLine)
-		if len(q.Tabs) > 0 {
-			q.Header = q.Tabs[0].Header
-		}
+		q.Header = focusedHeader(q.Tabs)
 	} else {
 		q.Header = strings.TrimSpace(strings.TrimLeft(headerLine, "☐✔ "))
 	}
@@ -329,6 +327,18 @@ func optionTail(bodyLen, noteStart int) int {
 // and it carries the ✔ whether or not anything has been answered. Dropping it is what lets
 // the remaining entries be counted: ☐ is open, ☒ is answered, and a bar with no ☐ left is a
 // picker waiting only for Submit.
+// focusedHeader names the tab whose question is on screen: the first still
+// unanswered, since the picker advances past each tab as that tab is answered.
+// Empty once every tab is answered — the review screen asks nothing.
+func focusedHeader(tabs []Tab) string {
+	for _, tab := range tabs {
+		if !tab.Answered {
+			return tab.Header
+		}
+	}
+	return ""
+}
+
 func parseTabs(line string) []Tab {
 	var tabs []Tab
 	for _, m := range tabEntry.FindAllStringSubmatch(line, -1) {
