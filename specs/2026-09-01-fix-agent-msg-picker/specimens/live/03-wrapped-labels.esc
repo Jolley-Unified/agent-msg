@@ -1,0 +1,50 @@
+
+[38;5;246m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · Pick a fruit → Banana[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+[38;5;246m✻[39m [38;5;246mCogitated for 7s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.[39m
+
+[38;5;246m[49m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · Deploy now or wait? → Wait for review[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Wait for review. Nothing further to do.
+
+[38;5;246m✻[39m [38;5;246mBaked for 6s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Policy", question "When is a rename allowed?", options "Always allow the rename and migrate everything downstream" and "Refuse while any session [39m
+  [38;5;231mstill holds the old slug", each with a description AND a preview at least 12 lines long. Do nothing else.[39m
+
+[38;5;246m[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;16m[48;5;153m ☐ Policy [39m[49m
+
+[1m[38;5;231mWhen is a rename allowed?[0m
+
+[38;5;153m❯[38;5;246m 1.[1m[38;5;153m Always allow the rename [0m     [38;5;246m┌───────────────────────────────────────────────┐[39m
+    [1m[38;5;153mand migrate everything [0m       [38;5;246m│ [39mRename policy: ALWAYS ALLOW[38;5;246m                   │[39m
+    [1m[38;5;153mdownstream[0m                    [38;5;246m│                                               │[39m
+ [38;5;246m 2.[39m Refuse while any session     [38;5;246m│ [39m1. Rename request arrives[38;5;246m                     │[39m
+    still holds the old slug      [38;5;246m│ [39m2. New slug is validated[38;5;246m                      │[39m
+                                  [38;5;246m│ [39m3. Old slug -> new slug mapping recorded[38;5;246m      │[39m
+                                  [38;5;246m│ [39m4. All downstream references rewritten:[38;5;246m       │[39m
+                                  [38;5;246m│ [39m   - session registries[38;5;246m                       │[39m
+                                  [38;5;246m│ [39m   - message queues[38;5;246m                           │[39m
+                                  [38;5;246m│ [39m   - pane labels[38;5;246m                              │[39m
+                                  [38;5;246m│ [39m   - saved routes[38;5;246m                             │[39m
+                                  [38;5;246m│ [39m5. Old slug kept as an alias for one cycle[38;5;246m    │[39m
+                                  [38;5;246m│ [39m6. Alias removed on next sweep[38;5;246m                │[39m
+                                  [38;5;246m│                                               │[39m
+                                  [38;5;246m│ [39mPros: never blocks the caller[38;5;246m                 │[39m
+                                  [38;5;246m│ [39mCons: in-flight sessions may see a stale slug[38;5;246m │[39m
+                                  [38;5;246m│ [39m      until the sweep completes[38;5;246m               │[39m
+                                  [38;5;246m└───────────────────────────────────────────────┘[39m
+
+                                  [38;5;153mNotes:[39m [3m[38;5;246mpress n to add notes[0m
+
+[38;5;246m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  Chat about this
+
+[38;5;246mEnter to select · ↑/↓ to navigate · n to add notes · Esc to cancel[39m

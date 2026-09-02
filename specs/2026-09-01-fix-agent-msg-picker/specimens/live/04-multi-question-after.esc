@@ -1,0 +1,50 @@
+
+[38;5;246m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · Pick a fruit → Banana[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+[38;5;246m✻[39m [38;5;246mCogitated for 7s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.[39m
+
+[38;5;246m[49m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · Deploy now or wait? → Wait for review[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Wait for review. Nothing further to do.
+
+[38;5;246m✻[39m [38;5;246mBaked for 6s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Policy", question "When is a rename allowed?", options "Always allow the rename and migrate everything downstream" and "Refuse while any session [39m
+  [38;5;231mstill holds the old slug", each with a description AND a preview at least 12 lines long. Do nothing else.[39m
+
+[38;5;246m[49m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · When is a rename allowed? → Always allow the rename and migrate everything downstream[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Always allow the rename and migrate everything downstream. Nothing further to do.
+
+[38;5;246m✻[39m [38;5;246mChurned for 10s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with THREE questions in one call: (1) header "Scope", question "How wide should the refactor go?", options "Just this file" / "Whole package"; (2) header "Reviewer", question [39m
+  [38;5;231m"Who reviews it?", options "Alice" / "Bob"; (3) header "Timing", question "Ship when?", options "Now" / "Next week". Every option gets a description and a preview. Do nothing else.[39m
+[49m
+[38;5;246m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m←  ☒ Scope [38;5;16m[48;5;153m ☐ Reviewer [39m[49m ☐ Timing  ✔ Submit  →
+
+[1m[38;5;231mWho reviews it?[0m
+
+[38;5;153m❯[38;5;246m 1.[1m[38;5;153m Alice[0m                        [38;5;246m┌──────────────────────────────────────────┐[39m
+ [38;5;246m 2.[39m Bob                          [38;5;246m│ [39mReviewer: Alice[38;5;246m                          │[39m
+                                  [38;5;246m│ [39m  role: package owner[38;5;246m                    │[39m
+                                  [38;5;246m│ [39m  turnaround: same day[38;5;246m                   │[39m
+                                  [38;5;246m└──────────────────────────────────────────┘[39m
+
+                                  [38;5;153mNotes:[39m [3m[38;5;246mpress n to add notes[0m
+
+[38;5;246m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  Chat about this
+
+[38;5;246mEnter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel[39m
+
+
+

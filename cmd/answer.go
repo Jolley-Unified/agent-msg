@@ -38,17 +38,22 @@ than the one made.
 
 This verb answers one thing and refuses everything else:
 
-  AskUserQuestion picker, one question   answered
+  AskUserQuestion picker                 answered — the question currently on screen,
+                                         whether the call carried one or several
   Permission prompt / approval gate      refused — that gate exists because the action
                                          behind it is hard to undo
-  Multi-question picker                  refused — Tab switches between them and
-                                         keystrokes answer whichever has focus
   Any dialog it cannot positively        refused
   identify as a question picker
 
-send is unaffected and still refuses every dialog, including this one. The separation is
-the safety property: tmux-claude-restart.sh relies on send declining to type into a
-dialog, because typed text there does not cancel the dialog, it answers it.`,
+On a call carrying several questions, this answers the one on screen and leaves the rest.
+Tab is never pressed: the question that has focus is the question that gets answered, and
+the frame is re-read between every keystroke so a picker that moves on aborts instead of
+being answered blind.
+
+send is unaffected: it never answers a dialog, including this one. On the tmux path it
+refuses outright, and on the peer socket it queues without pressing a key. The separation
+is the safety property — typed text at a dialog does not cancel it, it answers it — and
+only this verb is allowed to answer one.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := resolveTarget(&target, self, pid, sessionID); err != nil {
@@ -113,6 +118,9 @@ func printAnswered(result *answerer.Result, opts answerer.Options) error {
 	fmt.Printf("answered %s: %s\n", opts.Target, result.MatchedLabel)
 	if result.NoteDelivered {
 		fmt.Printf("note delivered: %q\n", opts.Note)
+	}
+	if result.ClearedNote != "" {
+		fmt.Printf("cleared a note already in the field: %q\n", result.ClearedNote)
 	}
 	return nil
 }

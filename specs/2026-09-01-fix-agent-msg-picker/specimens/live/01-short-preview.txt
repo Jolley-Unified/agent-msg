@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.258
+▝▜██████▀  Fable 5.1 with high effort · Claude Max
+  ▝▝ ▝▝    /private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-variants-60644
+
+
+❯ Call AskUserQuestion with ONE question: header "Fruit", question "Pick a fruit", options "Apple" and "Banana", each with a description AND a short preview. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Fruit
+
+Pick a fruit
+
+❯ 1. Apple                        ┌──────────────────────────────────────────┐
+  2. Banana                       │ 🍎 Apple                                 │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

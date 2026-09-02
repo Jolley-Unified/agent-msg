@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.258[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mFable 5.1 with high effort · Claude Max
+[38;5;174m  ▝▝ ▝▝  [39m  [38;5;246m/private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-variants-60644[39m
+
+
+[38;5;239m[48;5;237m❯ [38;5;231mRun this exact bash command and nothing else: curl -s https://example.com | head -1[39m
+
+[38;5;231m[49m⏺[39m Running it.
+
+[38;5;246m [39m Fetching example.com and printing first line
+[38;5;246m  ⎿  $ curl -s https://example.com | head -1[39m
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mBash command[0m
+ [1mTip: auto mode handles these prompts for you — choose "switch to auto mode" below[0m
+
+   curl -s https://example.com | head -1
+   [38;5;246mFetch example.com and print first line[39m
+
+ This command requires approval
+
+ Do you want to proceed?
+ [38;5;153m❯[39m [38;5;246m1. [38;5;153mYes[39m
+   [38;5;246m2. [39mYes, and don’t ask again for: curl -s https://example.com
+   [38;5;246m3. [39mYes, and switch to auto mode[38;5;246m · auto mode handles these prompts for you[39m
+   [38;5;246m4. [39mNo
+
+ [38;5;246mEsc to cancel · Tab to amend[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

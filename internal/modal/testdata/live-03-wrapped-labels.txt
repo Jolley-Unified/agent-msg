@@ -1,0 +1,50 @@
+
+✻ Brewed for 10s · done 10:10 PM
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Deploy", questio… (ctrl+o to expand)
+
+⏺ Another variant test from the same sweep — this one explicitly without previews (overriding your usual previews-on preference, since the sweep is testing rendering variants).
+
+⏺ User answered Claude's questions:
+  ⎿  · Deploy now or wait? → Wait for review
+
+⏺ Done. No-preview variant ran. You picked Wait for review, no note attached this time. Stopping here per the peer's instruction.
+
+✻ Sautéed for 6s · done 10:10 PM
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Policy", questio… (ctrl+o to expand)
+
+⏺ Third variant: long previews, at least 12 lines each.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Policy
+
+When is a rename allowed?
+
+❯ 1. Always allow the rename      ┌──────────────────────────────────────────────────────┐
+    and migrate everything        │ Always allow + migrate                               │
+    downstream                    │                                                      │
+  2. Refuse while any session     │ The rename goes through immediately.                 │
+    still holds the old slug      │ A migration pass then rewrites downstream state:     │
+                                  │                                                      │
+                                  │ 1. Update the canonical record.                      │
+                                  │ 2. Rewrite every stored reference to the old slug.   │
+                                  │ 3. Leave a redirect from old slug to new.            │
+                                  │ 4. Notify any live session holding the old slug.     │
+                                  │                                                      │
+                                  │ Pros:                                                │
+                                  │ - Renames never block.                               │
+                                  │ - No coordination needed between sessions.           │
+                                  │                                                      │
+                                  │ Cons:                                                │
+                                  │ - Migration can race a live writer.                  │
+                                  │ - Redirects accumulate over time.                    │
+                                  │ - A failed mid-migration leaves mixed state.         │
+                                  └──────────────────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

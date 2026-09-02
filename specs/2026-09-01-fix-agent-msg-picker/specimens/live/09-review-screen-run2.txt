@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.258
+▝▜██████▀  Fable 5 with high effort · Claude Max
+  ▝▝ ▝▝    /private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-submit-45569
+
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-submit-45569:0.0] Call AskUserQuestion with TWO questions in one call: (1) header "A… (ctrl+o to expand)
+
+⏺ A teammate session asked me to pose a two-question picker. Here it is.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Alpha  ☒ Beta  ✔ Submit  →
+
+Review your answers
+
+ ● Pick alpha?
+   → A2
+ ● Pick beta?
+   → B1
+
+Ready to submit your answers?
+
+❯ 1. Submit answers
+  2. Cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

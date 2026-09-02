@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.258
+▝▜██████▀  Fable 5 with high effort · Claude Max
+  ▝▝ ▝▝    /private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-variants-91326
+
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Fruit", question… (ctrl+o to expand)
+
+⏺ A peer session asked me to run a one-question picker test.
+
+⏺ User answered Claude's questions:
+  ⎿  · Pick a fruit → Banana
+
+⏺ Done. The picker ran with both previews. You picked Banana, with the note "relayed by the variant sweep." The peer session (mc-fix-agent-msg-picker) asked for exactly that one call and nothing else,
+  so I'm stopping here.
+
+✻ Brewed for 10s · done 10:10 PM
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Deploy", questio… (ctrl+o to expand)
+
+⏺ Another variant test from the same sweep — this one explicitly without previews (overriding your usual previews-on preference, since the sweep is testing rendering variants).
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Deploy
+
+Deploy now or wait?
+
+❯ 1. Deploy now
+     Ship immediately without waiting for review.
+  2. Wait for review
+     Hold the deploy until review completes.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

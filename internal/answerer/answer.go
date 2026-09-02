@@ -56,6 +56,11 @@ type Result struct {
 	Options       []string
 	NoteDelivered bool
 	SessionStatus string
+
+	// ClearedNote is text found in the note field on arrival and removed to make room
+	// for this answer, "" for none. Reported rather than dropped: it was written by
+	// whoever was last at the pane, about the decision being made.
+	ClearedNote string
 }
 
 // sessionDir is the registry directory to read, empty for Claude Code's own. A variable
@@ -186,13 +191,6 @@ func (ac *answerContext) requireQuestionFrame(capture string) error {
 // while nothing has been pressed yet.
 func (ac *answerContext) planAnswer() error {
 	q := ac.question
-	if q.Multi {
-		return refusedf("%s is showing a multi-question picker (%s); refusing. "+
-			"Tab switches between them and blind keystrokes answer whichever has focus — "+
-			"and one was observed advancing to its next question on its own, which makes "+
-			"any read of it stale before the keystroke lands. Answer this one at the pane",
-			ac.opts.Target, strings.Join(q.Headers, ", "))
-	}
 
 	target, err := q.Match(ac.opts.Option)
 	if err != nil {
