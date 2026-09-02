@@ -11,69 +11,27 @@
 // regexes. Those answer a different question ("may anything be typed here?") and they
 // answer it by scanning the whole capture, which is how conversation prose came to read
 // as an approval dialog twice in this repo's history. Classification here anchors on the
-// dialog's own footer — the last non-empty line of the frame, which a dialog owns and
-// scrollback cannot reach — and on structure found between rules, not on loose regexes
-// over everything on screen.
+// dialog's own footer and on structure found between rules, not on loose regexes over
+// everything on screen.
+//
+// The footer is the lowest key-hint line, not the frame's last line. Claude Code renders
+// the prompt composer below an open dialog when it holds queued text, so the last line is
+// as often something the dialog does not own. What keeps scrollback out is therefore the
+// structure above the footer — two rules with numbered choices between them — and a bound
+// on how far the search may climb. See classify.go and frame.go.
+//
+// Three files: classify.go decides what kind of dialog is on screen, frame.go finds where
+// it sits, and this one reads the picker itself.
 package modal
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-// DialogKind is what the frame's footer says is on screen.
-type DialogKind string
-
-const (
-	// DialogNone means no dialog owns the keyboard.
-	DialogNone DialogKind = "none"
-
-	// DialogQuestion is the AskUserQuestion picker — the only answerable kind.
-	DialogQuestion DialogKind = "question"
-
-	// DialogPermission is a tool-approval gate. Never answerable: automating around it
-	// defeats the only reason it is there.
-	DialogPermission DialogKind = "permission"
-
-	// DialogOther is a dialog that is neither — the rewind menu, /model, a startup
-	// trust prompt. Not answerable, because it was not positively identified.
-	DialogOther DialogKind = "other"
-)
-
-// WaitingForQuestion is the session registry's waitingFor value for an AskUserQuestion
-// picker. Observed alongside "permission prompt" for an approval gate and "dialog open"
-// for /model, so it separates the answerable case from the rest on its own.
-//
-// This is the second of the two signals `answer` requires, and it is independent of the
-// screen: the registry is written by Claude Code about itself, where the footer is
-// something a terminal renders. Both have to agree.
-const WaitingForQuestion = "input needed"
-
 var (
-	// questionFooter is the picker's key-hint line. Both halves are required: the
-	// permission prompt's footer ("Esc to cancel · Tab to amend · ctrl+e to explain")
-	// has neither, and /model's ("Enter to set as default · s to use this session
-	// only · Esc to cancel") has no navigation hint.
-	questionFooterSelect   = regexp.MustCompile(`(?i)enter to select`)
-	questionFooterNavigate = regexp.MustCompile(`(?i)to navigate`)
-
-	// permissionFooter matches an approval gate's own key hints.
-	permissionFooter = regexp.MustCompile(`(?i)tab to amend|ctrl\+e to explain`)
-
-	// permissionBody matches the approval gate's wording. Checked only inside the
-	// dialog region, never across the whole capture — that whole-frame scan is what
-	// made ordinary prose read as an approval prompt.
-	permissionBody = regexp.MustCompile(`(?i)do you want to proceed|requires approval|allow .* to`)
-
-	// anyDialogFooter is the generic "a dialog is up" hint, mirroring the footer test
-	// profile.DetectState already uses. It is what makes an unclassifiable dialog
-	// report DialogOther rather than DialogNone.
-	anyDialogFooter = regexp.MustCompile(`(?i)esc to cancel|enter to (select|confirm|continue|set)|to navigate|tab to (switch|amend)|esc to keep`)
-
 	// multiQuestionFooter marks a call carrying several questions, rendered as tabs.
 	multiQuestionFooter = regexp.MustCompile(`(?i)tab to switch questions`)
 
@@ -100,8 +58,13 @@ var (
 	// its line.
 	previewColumn = regexp.MustCompile(`\s{2,}[\x{250C}\x{2514}\x{2502}\x{251C}\x{2524}\x{2510}\x{2518}]`)
 
-	// tabMarker splits the multi-question tab bar into its per-question headers.
-	tabMarker = regexp.MustCompile(`[\x{2610}\x{2714}]\s*`)
+	// tabEntry matches one entry on the multi-question tab bar: its marker and header.
+	//
+	// Three markers, observed on a live pane 2026-09-01: ☐ a question not yet answered,
+	// ☒ one that has been, and ✔ the Submit button that always sits last. The button is
+	// not a question and must never be counted as one — it is the key that commits every
+	// answer at once.
+	tabEntry = regexp.MustCompile(`([\x{2610}\x{2612}\x{2714}])\s*([^\x{2610}\x{2612}\x{2714}←→]+)`)
 )
 
 // metaOptions are entries the picker renders alongside the real choices which are not
@@ -120,10 +83,16 @@ type Option struct {
 	Focused bool   // the cursor (❯) is on this line
 }
 
+// Tab is one question of a multi-question call, as its tab bar renders it.
+type Tab struct {
+	Header   string
+	Answered bool
+}
+
 // Question is a parsed AskUserQuestion picker.
 type Question struct {
 	Header  string   // the question's short label, e.g. "Approach"
-	Headers []string // every tab's header, when the call carries several questions
+	Tabs    []Tab    // every question in the call, when it carries several
 	Prompt  string   // the question itself
 	Options []Option // real choices only; meta entries are dropped
 
@@ -147,52 +116,16 @@ type Question struct {
 	NoteText string
 }
 
-// Classify says what kind of dialog the frame is showing.
-//
-// The footer is the whole basis, and it is read as one line — the last non-empty line of
-// the capture. A dialog owns that line; conversation text cannot reach it however closely
-// the prose happens to resemble a key hint. Permission is tested before question so a
-// gate that somehow rendered both sets of hints keeps the refusing label.
-func Classify(capture string) DialogKind {
-	footer := lastNonEmpty(capture)
-	if footer == "" {
-		return DialogNone
-	}
-	if permissionFooter.MatchString(footer) {
-		return DialogPermission
-	}
-	if questionFooterSelect.MatchString(footer) && questionFooterNavigate.MatchString(footer) {
-		// The footer is necessary, not sufficient. A picker also has a body with
-		// numbered choices, and it must not be an approval gate wearing picker hints.
-		lines := strings.Split(capture, "\n")
-		start, end, ok := dialogRegion(lines)
-		if !ok {
-			return DialogOther
-		}
-		body := strings.Join(lines[start:end], "\n")
-		if permissionBody.MatchString(body) {
-			return DialogPermission
-		}
-		if !hasOptionLines(lines[start:end]) {
-			return DialogOther
-		}
-		return DialogQuestion
-	}
-	if anyDialogFooter.MatchString(footer) {
-		return DialogOther
-	}
-	return DialogNone
-}
-
 // Parse reads the picker in the frame. It is only meaningful once Classify has returned
 // DialogQuestion; callers are expected to have checked.
 func Parse(capture string) (*Question, error) {
 	lines := strings.Split(capture, "\n")
-	start, end, ok := dialogRegion(lines)
+	footerIdx := dialogFooterIndex(lines)
+	start, end, ok := dialogRegion(lines, footerIdx)
 	if !ok {
 		return nil, fmt.Errorf("could not locate the dialog body between its rules")
 	}
-	footer := lastNonEmpty(capture)
+	footer := strings.TrimSpace(lines[footerIdx])
 	body := lines[start:end]
 
 	q := &Question{
@@ -211,9 +144,9 @@ func Parse(capture string) (*Question, error) {
 		}
 	}
 	if q.Multi {
-		q.Headers = parseTabs(headerLine)
-		if len(q.Headers) > 0 {
-			q.Header = q.Headers[0]
+		q.Tabs = parseTabs(headerLine)
+		if len(q.Tabs) > 0 {
+			q.Header = q.Tabs[0].Header
 		}
 	} else {
 		q.Header = strings.TrimSpace(strings.TrimLeft(headerLine, "☐✔ "))
@@ -253,8 +186,17 @@ func Parse(capture string) (*Question, error) {
 		if noteStart >= 0 && i >= noteStart && i < noteEnd {
 			continue
 		}
-		opt, ok := parseOption(line)
-		if !ok || metaOptions[strings.ToLower(opt.Label)] {
+		opt, previewed, ok := parseOption(line)
+		if !ok {
+			continue
+		}
+		// A label only wraps in the preview layout, where the panel beside it narrows
+		// the option column. Without a preview each option's description renders on its
+		// own line underneath, and joining that would read the description as the label.
+		if previewed {
+			opt.Label = joinWrapped(opt.Label, body[i+1:optionTail(len(body), noteStart)])
+		}
+		if metaOptions[strings.ToLower(opt.Label)] {
 			continue
 		}
 		q.Options = append(q.Options, opt)
@@ -265,93 +207,7 @@ func Parse(capture string) (*Question, error) {
 	return q, nil
 }
 
-// Focused returns the option the cursor is on.
-func (q *Question) Focused() (Option, bool) {
-	for _, opt := range q.Options {
-		if opt.Focused {
-			return opt, true
-		}
-	}
-	return Option{}, false
-}
-
-// Labels returns every answerable label, for refusal messages that have to tell a caller
-// what it could have said instead.
-func (q *Question) Labels() []string {
-	out := make([]string, 0, len(q.Options))
-	for _, opt := range q.Options {
-		out = append(out, opt.Label)
-	}
-	return out
-}
-
-// Match resolves a caller's expected label against what is on screen.
-//
-// By text, never by index: an index means nothing if the list re-renders or the modal
-// advances to its next question, and the two picker layouts observed do not even number
-// their entries the same way. An exact match wins outright; failing that a
-// case-insensitive one, and failing that a unique prefix — which is what makes a label
-// truncated by a narrow pane still resolvable. Anything ambiguous is an error, because
-// picking one of two plausible readings is exactly the silent wrong answer this verb
-// exists to avoid.
-func (q *Question) Match(want string) (Option, error) {
-	want = normalize(want)
-	if want == "" {
-		return Option{}, fmt.Errorf("no option text given")
-	}
-	if metaOptions[strings.ToLower(want)] {
-		return Option{}, fmt.Errorf(
-			"%q is the picker's own escape hatch, not an answer to the question; "+
-				"answer with one of: %s", want, strings.Join(q.Labels(), " | "))
-	}
-
-	var exact, fold, prefix []Option
-	for _, opt := range q.Options {
-		label := normalize(opt.Label)
-		switch {
-		case label == want:
-			exact = append(exact, opt)
-		case strings.EqualFold(label, want):
-			fold = append(fold, opt)
-		case strings.HasPrefix(strings.ToLower(label), strings.ToLower(want)):
-			prefix = append(prefix, opt)
-		}
-	}
-	for _, tier := range [][]Option{exact, fold, prefix} {
-		switch len(tier) {
-		case 1:
-			return tier[0], nil
-		case 0:
-			continue
-		default:
-			return Option{}, fmt.Errorf(
-				"%q matches %d options on screen; give the full label. On screen: %s",
-				want, len(tier), strings.Join(q.Labels(), " | "))
-		}
-	}
-	return Option{}, fmt.Errorf(
-		"no option on screen matches %q. On screen: %s",
-		want, strings.Join(q.Labels(), " | "))
-}
-
-// Fingerprint identifies this rendering of this question.
-//
-// Compared before every keystroke and again before the one that commits. It covers what
-// makes an answer mean what it means — the question, the choices, their order, whether a
-// note can be attached — and deliberately not the cursor position or the note text, which
-// this verb is itself moving. A changed fingerprint means the modal is no longer the one
-// that was read, and the only safe response is to stop: an AskUserQuestion modal was
-// observed changing content between two reads seconds apart, and a multi-question one
-// advancing to its next question on its own.
-func (q *Question) Fingerprint() string {
-	h := sha256.New()
-	fmt.Fprintf(h, "header=%s\x00prompt=%s\x00multi=%t\x00notes=%t\x00",
-		q.Header, q.Prompt, q.Multi, q.NotesSupported)
-	for _, opt := range q.Options {
-		fmt.Fprintf(h, "opt=%d:%s\x00", opt.Index, opt.Label)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16]
-}
+// The Question type's own methods — Match, Fingerprint, Diff — are in question.go.
 
 // noteBlock locates the note field's lines within the dialog body, or returns -1.
 //
@@ -397,140 +253,97 @@ func readNote(block []string) string {
 	return text
 }
 
-// parseOption reads one rendered choice, or reports that the line is not one.
-func parseOption(line string) (Option, bool) {
+// parseOption reads one rendered choice, reporting whether a preview panel shared its
+// line, or that the line is not a choice at all.
+func parseOption(line string) (Option, bool, bool) {
 	// Leading whitespace is trimmed but the cursor is not: ❯ has to stay attached to
 	// tell a focused line from an unfocused one.
 	m := optionLine.FindStringSubmatch(strings.TrimLeft(line, " \t"))
 	if m == nil {
-		return Option{}, false
+		return Option{}, false, false
 	}
 	index, err := strconv.Atoi(m[2])
 	if err != nil {
-		return Option{}, false
+		return Option{}, false, false
 	}
+	label, previewed := cutPreview(m[3])
 	return Option{
 		Index:   index,
-		Label:   cutPreview(m[3]),
+		Label:   label,
 		Focused: m[1] != "",
-	}, true
+	}, previewed, true
 }
 
-// cutPreview drops the preview panel that shares an option's line.
+// cutPreview drops the preview panel that shares a line, reporting whether one was there.
 //
 // Only when a run of spaces is followed by a box-drawing character: the layout without
 // previews puts each option's description on its own line instead, and cutting on spaces
 // alone would truncate any label containing two of them.
-func cutPreview(label string) string {
-	if loc := previewColumn.FindStringIndex(label); loc != nil {
-		label = label[:loc[0]]
+func cutPreview(label string) (string, bool) {
+	loc := previewColumn.FindStringIndex(label)
+	if loc == nil {
+		return strings.TrimSpace(label), false
 	}
-	return strings.TrimSpace(label)
+	return strings.TrimSpace(label[:loc[0]]), true
 }
 
-// hasOptionLines reports whether a region contains rendered choices.
-func hasOptionLines(body []string) bool {
-	for _, line := range body {
-		if _, ok := parseOption(line); ok {
-			return true
+// joinWrapped appends the label's continuation lines to it.
+//
+// A label too long for the option column wraps onto the following lines rather than being
+// truncated, and the column's width is set by the preview panel of whichever option holds
+// the cursor. So the wrap point moves as the cursor moves: reading only the first line
+// yields a label that changes while the picker does not, which reads downstream as the
+// picker having been replaced mid-answer.
+//
+// A continuation is a following line that still has the preview panel beside it and leaves
+// text to its left. The run ends at the first line that is blank, is another choice, or is
+// preview panel alone.
+func joinWrapped(label string, rest []string) string {
+	parts := []string{label}
+	for _, line := range rest {
+		if _, _, isOption := parseOption(line); isOption {
+			break
 		}
+		text, previewed := cutPreview(line)
+		if !previewed || text == "" {
+			break
+		}
+		parts = append(parts, text)
 	}
-	return false
+	return strings.Join(parts, " ")
 }
 
-// parseTabs reads the per-question headers off a multi-question tab bar, which renders as
-// "←  ☐ Scope  ☐ Reviewer  ☐ Submit  ✔ Submit  →".
-// A tab already answered renders under a second marker alongside its unanswered form, so
-// names are deduplicated: the same header twice reads as a parsing bug to whoever is
-// handed the refusal that lists them.
-func parseTabs(line string) []string {
-	var headers []string
-	seen := map[string]bool{}
-	for _, part := range tabMarker.Split(line, -1) {
-		part = strings.TrimSpace(strings.Trim(part, "←→ "))
-		if part == "" || seen[part] {
+// optionTail returns where the choices stop: at the note field if the picker has one,
+// which wraps onto indented lines that would otherwise read as a label's continuation.
+func optionTail(bodyLen, noteStart int) int {
+	if noteStart >= 0 && noteStart < bodyLen {
+		return noteStart
+	}
+	return bodyLen
+}
+
+// parseTabs reads the questions off a multi-question tab bar, which renders as
+// "←  ☒ Scope  ☐ Reviewer  ☐ Timing  ✔ Submit  →".
+//
+// The trailing "✔ Submit" is the button that commits every answer, not a fourth question,
+// and it carries the ✔ whether or not anything has been answered. Dropping it is what lets
+// the remaining entries be counted: ☐ is open, ☒ is answered, and a bar with no ☐ left is a
+// picker waiting only for Submit.
+func parseTabs(line string) []Tab {
+	var tabs []Tab
+	for _, m := range tabEntry.FindAllStringSubmatch(line, -1) {
+		header := strings.TrimSpace(m[2])
+		if header == "" {
 			continue
 		}
-		seen[part] = true
-		headers = append(headers, part)
+		if m[1] == "✔" {
+			continue
+		}
+		tabs = append(tabs, Tab{Header: header, Answered: m[1] == "☒"})
 	}
-	return headers
+	return tabs
 }
 
-// dialogRegion returns the half-open line range holding the dialog's body.
+// dialogFooterIndex returns the line holding the dialog's key hints, or -1.
 //
-// Anchored on the two rules Claude Code draws around a dialog, found by walking up from
-// the footer. Walking up from the footer rather than down from the top is what keeps
-// scrollback out: however many rules the conversation above contains, the two nearest the
-// footer are the dialog's own.
-func dialogRegion(lines []string) (int, int, bool) {
-	footer := lastNonEmptyIndex(lines)
-	if footer < 0 {
-		return 0, 0, false
-	}
-
-	bottom := -1
-	for i := footer - 1; i >= 0; i-- {
-		if isRule(lines[i]) {
-			bottom = i
-			break
-		}
-	}
-	if bottom < 1 {
-		return 0, 0, false
-	}
-	top := -1
-	for i := bottom - 1; i >= 0; i-- {
-		if isRule(lines[i]) {
-			top = i
-			break
-		}
-	}
-	if top < 0 || bottom-top <= 1 {
-		return 0, 0, false
-	}
-	return top + 1, bottom, true
-}
-
-// isRule reports whether a line is one of the dialog's horizontal rules.
-//
-// Strict — every rune must be a horizontal box-drawing character — where the sibling
-// check in package profile matches any line merely containing a run of them. That
-// looseness is load-bearing there and wrong here: a preview panel's own border
-// ("┌────────┐") and the option line that shares its row both contain long dash runs, and
-// treating either as a rule would cut the dialog body in half.
-func isRule(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" {
-		return false
-	}
-	for _, r := range trimmed {
-		if r != '─' && r != '━' {
-			return false
-		}
-	}
-	return true
-}
-
-func lastNonEmpty(capture string) string {
-	lines := strings.Split(capture, "\n")
-	if i := lastNonEmptyIndex(lines); i >= 0 {
-		return strings.TrimSpace(lines[i])
-	}
-	return ""
-}
-
-func lastNonEmptyIndex(lines []string) int {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) != "" {
-			return i
-		}
-	}
-	return -1
-}
-
-// normalize collapses internal whitespace so a label wrapped or padded by the renderer
-// still compares equal to what a caller typed.
-func normalize(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
+// Frame geometry — the footer's line, the body's bounds — lives in frame.go.

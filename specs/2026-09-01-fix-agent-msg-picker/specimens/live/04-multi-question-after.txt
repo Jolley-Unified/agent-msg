@@ -1,0 +1,50 @@
+
+⏺ User answered Claude's questions:
+  ⎿  · Pick a fruit → Banana
+
+⏺ Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+✻ Cogitated for 7s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · Deploy now or wait? → Wait for review
+
+⏺ Picker rendered. The answer came back as Wait for review. Nothing further to do.
+
+✻ Baked for 6s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Policy", question "When is a rename allowed?", options "Always allow the rename and migrate everything downstream" and "Refuse while any session
+  still holds the old slug", each with a description AND a preview at least 12 lines long. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · When is a rename allowed? → Always allow the rename and migrate everything downstream
+
+⏺ Picker rendered. The answer came back as Always allow the rename and migrate everything downstream. Nothing further to do.
+
+✻ Churned for 10s · done 10:45 PM
+
+❯ Call AskUserQuestion with THREE questions in one call: (1) header "Scope", question "How wide should the refactor go?", options "Just this file" / "Whole package"; (2) header "Reviewer", question
+  "Who reviews it?", options "Alice" / "Bob"; (3) header "Timing", question "Ship when?", options "Now" / "Next week". Every option gets a description and a preview. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Scope  ☐ Reviewer  ☐ Timing  ✔ Submit  →
+
+Who reviews it?
+
+❯ 1. Alice                        ┌──────────────────────────────────────────┐
+  2. Bob                          │ Reviewer: Alice                          │
+                                  │   role: package owner                    │
+                                  │   turnaround: same day                   │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel
+
+
+

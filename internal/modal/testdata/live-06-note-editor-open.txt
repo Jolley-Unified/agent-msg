@@ -1,0 +1,50 @@
+
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with THREE questions in one call: (1) heade… (ctrl+o to expand)
+
+⏺ Fourth variant: three questions in one call, all with previews.
+
+⏺ User declined to answer questions
+  ⎿  · How wide should the refactor go? (Just this file / Whole package)
+     · Who reviews it? (Alice / Bob)
+     · Ship when? (Now / Next week)
+
+✻ Cooked for 8s · done 10:10 PM
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Cache", question… (ctrl+o to expand)
+
+⏺ The three-question variant was rejected — noted. Running the next one: single question, short previews.
+
+⏺ User answered Claude's questions:
+  ⎿  · Which cache approach? → Write-behind
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] [RELAY] a queued message that will sit under the footer (ctrl+o to expand)
+
+⏺ Done. Cache variant ran; you picked Write-behind. The three-question variant before it was rejected mid-sweep — the sweep session may want to know that.
+
+  A relay message also arrived from the sweep ("a queued message that will sit under the footer") — it's a rendering probe, no action requested, so I'm not replying to it.
+
+✻ Worked for 8s · done 10:11 PM
+
+› Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-91326:0.0] Call AskUserQuestion with ONE question: header "Queue", question… (ctrl+o to expand)
+
+⏺ Next sweep variant: queue backing, short previews.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Queue
+
+Which queue backing?
+
+❯ 1. WAL on local disk            ┌───────────────────────────────────────────────────────────┐
+  2. Existing broker              │ WAL on local disk                                         │
+                                  │                                                           │
+                                  │ produce → fsync append → consume                          │
+                                  │ No infra to run; single-node durability only.             │
+                                  └───────────────────────────────────────────────────────────┘
+
+                                  Notes: half a thought someone left behind
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · ctrl+g to edit in Vim · Esc to cancel

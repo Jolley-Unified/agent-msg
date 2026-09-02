@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.258[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mFable 5.1 with high effort · Claude Max
+[38;5;174m  ▝▝ ▝▝  [39m  [38;5;246m/private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-variants-60644[39m
+
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Fruit", question "Pick a fruit", options "Apple" and "Banana", each with a description AND a short preview. Do nothing else.[39m
+
+[38;5;246m[49m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · Pick a fruit → Banana[39m
+
+[38;5;231m⏺[39m Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+[38;5;246m✻[39m [38;5;246mCogitated for 7s · done 10:45 PM[39m
+
+[38;5;239m[48;5;237m❯ [38;5;231mCall AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.[39m
+[38;5;246m[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[38;5;16m[48;5;153m ☐ Deploy [39m[49m
+
+[1m[38;5;231mDeploy now or wait?[0m
+
+[38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mDeploy now[39m
+     [38;5;246mShip the current build immediately.[39m
+  [38;5;246m2.[39m Wait for review
+     [38;5;246mHold until a reviewer signs off.[39m
+  [38;5;246m3. Type something.[39m
+[38;5;246m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  4. Chat about this
+
+[38;5;246mEnter to select · ↑/↓ to navigate · Esc to cancel[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

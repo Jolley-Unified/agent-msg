@@ -1,0 +1,40 @@
+[38;5;246m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · What does "rename slug" actually change — just the label, or the whole identity chain? → Full identity migration[39m
+
+[38;5;114m⏺[39m Agent "Map slug-derived artifacts" finished[38;5;246m · 4m 8s
+
+[38;5;231m⏺[39m Map's in. Full migration is a five-part transaction: DB row, worktree dir, branch, spec dir, tmux session + [38;5;153magent_sessions.tmux_session[39m rows. One thing the map surfaced that changes the next question:
+  [38;5;153m/api/pipeline-session[39m looks a pipeline up by [38;5;153mWHERE tmux_session = $1[39m, so every porcelain command run [3minside[0m the worktree breaks if the tmux row and the live session disagree.
+
+[38;5;246m⏺ [39mUser answered Claude's questions:
+[38;5;246m  ⎿  · When is a rename allowed — the live-session policy? → Always allow, migrate everything[39m
+
+[38;5;231m⏺[39m Noted — always allow. That makes the mid-phase stale-path case the thing to design around, so it becomes a real question rather than a warning. Collision I'll answer myself: refuse, reusing the existing
+  [38;5;153mfeatureClaimed[39m predicate (worktree dir OR branch ref OR live tmux session), since that's already how creation picks an unclaimed slug and there's no DB constraint to lean on.
+
+[38;5;246m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+← [38;5;16m[48;5;153m ☐ Mid-phase [39m[49m ☐ Branch  ✔ Submit  →
+
+[1m[38;5;231mMid-phase rename: how does the running agent survive its spec dir moving?[0m
+
+[38;5;153m❯[38;5;246m 1.[1m[38;5;153m Leave a symlink at the [0m      [38;5;246m┌────────────────────────────────────────────────────────┐[39m
+    [1m[38;5;153mold path[0m                      [38;5;246m│ [39mspecs/2026-09-01-rename-slug -> 2026-09-01-slug-rename[38;5;246m │[39m
+ [38;5;246m 2.[39m Message the pane             [38;5;246m│ [39mspecs/2026-09-01-slug-rename/   (real dir)[38;5;246m             │[39m
+ [38;5;246m 3.[39m Both                         [38;5;246m│                                                        │[39m
+ [38;5;246m 4.[39m Nothing — accept it          [38;5;246m│ [39mAgent writes problem.md to the OLD path[38;5;246m                │[39m
+                                  [38;5;246m│ [39m  → lands in the NEW dir. Silent, correct.[38;5;246m             │[39m
+                                  [38;5;246m│                                                        │[39m
+                                  [38;5;246m│ [39m✓ no agent cooperation, no message injection[38;5;246m           │[39m
+                                  [38;5;246m│ [39m✓ works for worktree dir too (same trick)[38;5;246m              │[39m
+                                  [38;5;246m│ [39m✗ leaves a dangling symlink behind[38;5;246m                     │[39m
+                                  [38;5;246m│ [39m✗ [38;5;153mgit status[39m in the worktree may show it[38;5;246m               │[39m
+                                  [38;5;246m└────────────────────────────────────────────────────────┘[39m
+
+                                  [38;5;153mNotes:[39m [3m[38;5;246mpress n to add notes[0m
+
+[38;5;246m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  Chat about this
+
+[38;5;246mEnter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel[39m
+
+  [38;5;246m› Message from @agent-msg[3m: [cos:0.0 -> mc-rename-slug:0.0] [RELAY:JOLLEY 2026-09-01 15:32 MDT] on the live-session policy he just picked: "Rename …[0m[38;5;246m (ctrl+o to expand)[39m

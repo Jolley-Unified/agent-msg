@@ -1,0 +1,50 @@
+
+⏺ User answered Claude's questions:
+  ⎿  · Pick a fruit → Banana
+
+⏺ Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+✻ Cogitated for 7s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · Deploy now or wait? → Wait for review
+
+⏺ Picker rendered. The answer came back as Wait for review. Nothing further to do.
+
+✻ Baked for 6s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Policy", question "When is a rename allowed?", options "Always allow the rename and migrate everything downstream" and "Refuse while any session
+  still holds the old slug", each with a description AND a preview at least 12 lines long. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Policy
+
+When is a rename allowed?
+
+❯ 1. Always allow the rename      ┌───────────────────────────────────────────────┐
+    and migrate everything        │ Rename policy: ALWAYS ALLOW                   │
+    downstream                    │                                               │
+  2. Refuse while any session     │ 1. Rename request arrives                     │
+    still holds the old slug      │ 2. New slug is validated                      │
+                                  │ 3. Old slug -> new slug mapping recorded      │
+                                  │ 4. All downstream references rewritten:       │
+                                  │    - session registries                       │
+                                  │    - message queues                           │
+                                  │    - pane labels                              │
+                                  │    - saved routes                             │
+                                  │ 5. Old slug kept as an alias for one cycle    │
+                                  │ 6. Alias removed on next sweep                │
+                                  │                                               │
+                                  │ Pros: never blocks the caller                 │
+                                  │ Cons: in-flight sessions may see a stale slug │
+                                  │       until the sweep completes               │
+                                  └───────────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel

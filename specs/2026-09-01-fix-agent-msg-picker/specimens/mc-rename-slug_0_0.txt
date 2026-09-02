@@ -1,0 +1,40 @@
+⏺ User answered Claude's questions:
+  ⎿  · What does "rename slug" actually change — just the label, or the whole identity chain? → Full identity migration
+
+⏺ Agent "Map slug-derived artifacts" finished · 4m 8s
+
+⏺ Map's in. Full migration is a five-part transaction: DB row, worktree dir, branch, spec dir, tmux session + agent_sessions.tmux_session rows. One thing the map surfaced that changes the next question:
+  /api/pipeline-session looks a pipeline up by WHERE tmux_session = $1, so every porcelain command run inside the worktree breaks if the tmux row and the live session disagree.
+
+⏺ User answered Claude's questions:
+  ⎿  · When is a rename allowed — the live-session policy? → Always allow, migrate everything
+
+⏺ Noted — always allow. That makes the mid-phase stale-path case the thing to design around, so it becomes a real question rather than a warning. Collision I'll answer myself: refuse, reusing the existing
+  featureClaimed predicate (worktree dir OR branch ref OR live tmux session), since that's already how creation picks an unclaimed slug and there's no DB constraint to lean on.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☐ Mid-phase  ☐ Branch  ✔ Submit  →
+
+Mid-phase rename: how does the running agent survive its spec dir moving?
+
+❯ 1. Leave a symlink at the       ┌────────────────────────────────────────────────────────┐
+    old path                      │ specs/2026-09-01-rename-slug -> 2026-09-01-slug-rename │
+  2. Message the pane             │ specs/2026-09-01-slug-rename/   (real dir)             │
+  3. Both                         │                                                        │
+  4. Nothing — accept it          │ Agent writes problem.md to the OLD path                │
+                                  │   → lands in the NEW dir. Silent, correct.             │
+                                  │                                                        │
+                                  │ ✓ no agent cooperation, no message injection           │
+                                  │ ✓ works for worktree dir too (same trick)              │
+                                  │ ✗ leaves a dangling symlink behind                     │
+                                  │ ✗ git status in the worktree may show it               │
+                                  └────────────────────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Tab to switch questions · Esc to cancel
+
+  › Message from @agent-msg: [cos:0.0 -> mc-rename-slug:0.0] [RELAY:JOLLEY 2026-09-01 15:32 MDT] on the live-session policy he just picked: "Rename … (ctrl+o to expand)

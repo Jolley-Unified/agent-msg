@@ -16,8 +16,13 @@ var (
 	// We anchor on the stats line first, so positional filtering prevents false positives.
 	separatorPattern = regexp.MustCompile(`─{2,}`)
 
-	// usageStatsPattern matches CC's usage stats line (e.g., "5h:13%(4h0m) wk:39%(4h0m) | ctx:6%")
-	usageStatsPattern = regexp.MustCompile(`\d+h:\d+%\(`)
+	// usageStatsPattern matches CC's usage stats line (e.g., "5h:13%(4h0m) wk:39%(4h0m) | ctx:6%").
+	//
+	// The reset parenthetical is optional because the statusline drops it whenever the
+	// reset time is unknown, rendering "5h:13%▲3" instead. Requiring it left the anchor
+	// unfindable, and an unfindable anchor means no prompt area, which sends DetectState
+	// to the whole-capture dialog patterns — the false-approval path.
+	usageStatsPattern = regexp.MustCompile(`\d+h:\d+%`)
 
 	// permissionPattern matches CC's permission mode indicator.
 	permissionPattern = regexp.MustCompile(`⏵`)

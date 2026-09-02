@@ -155,9 +155,15 @@ func TestParseFindsTheCursor(t *testing.T) {
 	}
 }
 
-// A call carrying several questions answers whichever tab has focus, so `answer` refuses
-// it — which it can only do if it can see one.
-func TestParseFlagsAMultiQuestionCall(t *testing.T) {
+// A call carrying several questions is answered one question at a time, so the tab bar has
+// to be readable: which questions there are, and which of them are still open.
+//
+// This fixture's bar is "☐ Scope  ☐ Reviewer  ☐ Submit  ✔ Submit". The third question is
+// genuinely *named* Submit — the prompt that produced it asked for a question by that name
+// — and the trailing "✔ Submit" is the commit button, which carries a ✔ from the start.
+// Reading the button as a fourth question would make this picker look permanently
+// one-answer-short of complete.
+func TestParseReadsEveryQuestionOnTheTabBarAndNotTheSubmitButton(t *testing.T) {
 	q, err := Parse(pickerMultiQuestion)
 	if err != nil {
 		t.Fatalf("Parse() error: %v", err)
@@ -165,9 +171,17 @@ func TestParseFlagsAMultiQuestionCall(t *testing.T) {
 	if !q.Multi {
 		t.Fatal("Multi = false for a call rendering a tab bar")
 	}
-	for _, want := range []string{"Scope", "Reviewer", "Submit"} {
-		if !containsString(q.Headers, want) {
-			t.Errorf("Headers = %v, missing %q", q.Headers, want)
+
+	want := []string{"Scope", "Reviewer", "Submit"}
+	if len(q.Tabs) != len(want) {
+		t.Fatalf("read %d tabs %v, want %d — the ✔ Submit button is not a question", len(q.Tabs), q.Tabs, len(want))
+	}
+	for i, header := range want {
+		if q.Tabs[i].Header != header {
+			t.Errorf("tab %d = %q, want %q", i, q.Tabs[i].Header, header)
+		}
+		if q.Tabs[i].Answered {
+			t.Errorf("tab %q reads as answered; every question on this bar carries ☐", header)
 		}
 	}
 }

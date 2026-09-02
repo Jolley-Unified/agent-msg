@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.258
+▝▜██████▀  Fable 5.1 with high effort · Claude Max
+  ▝▝ ▝▝    /private/var/folders/zb/rrwv5r113gx89yy3z3tc4k2m0000gp/T/am-variants-60644
+
+
+❯ Call AskUserQuestion with ONE question: header "Fruit", question "Pick a fruit", options "Apple" and "Banana", each with a description AND a short preview. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · Pick a fruit → Banana
+
+⏺ Picker rendered. The answer came back as Banana, with a note that it was relayed by the variant sweep. No further action requested, so I'm done.
+
+✻ Cogitated for 7s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Deploy
+
+Deploy now or wait?
+
+❯ 1. Deploy now
+     Ship the current build immediately.
+  2. Wait for review
+     Hold until a reviewer signs off.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

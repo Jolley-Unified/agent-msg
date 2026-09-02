@@ -22,6 +22,21 @@ const idlePane = `⏺ Now both the source and cache are fixed.
   5h:9%(3h10m)▼27 wk:31%(2d20h)▼18 fable:18%(2d20h)▼31 | ctx:14%
   ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
 
+// A resting pane whose statusline carries no reset parenthetical. statusline.sh drops it
+// whenever the reset time is unknown or unparseable, emitting the percentage and the pace
+// marker alone. The conversation above deliberately contains approval-shaped prose: with
+// the anchor unfindable there is no prompt area, and the dialog patterns then scan the
+// whole capture and read that prose as a live approval gate.
+const idlePaneWithoutResetParenthetical = `⏺ I can allow either one — do you want to proceed with the second?
+
+✻ Baked for 41s
+
+───────────────────────────────────── mc-agent-msg-optimizer/01-spiral-103320 ──
+❯
+────────────────────────────────────────────────────────────────────────────────
+  5h:9%▼27 wk:31%(2d20h)▼18 fable:18%(2d20h)▼31 | ctx:14%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents`
+
 const typingPane = `  One more question about the approach.
 
 ────────────────────────────────────────────────────────────────────────────────
@@ -261,5 +276,18 @@ func TestRegistryDetect(t *testing.T) {
 	p = reg.Detect(nonCCPane)
 	if p != nil {
 		t.Errorf("expected nil for non-CC pane, got %q", p.Name())
+	}
+}
+
+// The statusline anchor has to survive its own optional parts. When it does not, the pane
+// has no prompt area, every dialog pattern is turned loose on the whole capture, and
+// ordinary conversation reads as an approval gate — the failure this repo has now shipped
+// twice from two different causes.
+func TestIdleSurvivesAStatuslineWithNoResetParenthetical(t *testing.T) {
+	if got := extractPromptArea(idlePaneWithoutResetParenthetical); got == "" {
+		t.Fatal("no prompt area found; the stats-line anchor did not match without its parenthetical")
+	}
+	if got := cc.DetectState(idlePaneWithoutResetParenthetical); got != StateIdle {
+		t.Errorf("DetectState = %v, want %v; the prose above the prompt is conversation, not a gate", got, StateIdle)
 	}
 }

@@ -109,8 +109,9 @@ sending the selection on its own.
 | On screen | |
 |---|---|
 | `AskUserQuestion` picker, one question | answered |
+| `AskUserQuestion` picker, several questions | answered one question at a time — whichever has focus. Tab is never pressed |
+| The review screen that follows the last question | **refused** — it draws no footer and has no registry state, so the commit is a keystroke at the pane |
 | Permission prompt / approval gate | **refused** — the gate exists because the action behind it is hard to undo |
-| Multi-question picker | **refused** — Tab switches between them, so keystrokes answer whichever has focus |
 | Anything not positively identified as a picker | **refused** |
 
 Two independent signals have to agree before anything is pressed: the session registry's
@@ -119,10 +120,18 @@ open` for `/model`), and the dialog's footer. The rewind menu fails both — it 
 `idle` and its footer is its own. Every refusal names the rule that fired and what would
 make it succeed.
 
-`send` is unchanged and still refuses every dialog, this one included. That separation is
-the safety property, not tidiness: `~/bin/tmux-claude-restart.sh` (tmux `prefix+e`) sends
+`send` is unchanged and never answers a dialog, this one included. That separation is the
+safety property, not tidiness: `~/bin/tmux-claude-restart.sh` (tmux `prefix+e`) sends
 `/exit` to cancel a pane, and typing that into an open dialog does not cancel it — it
 answers it, picking whatever the keystrokes land on.
+
+How `send` holds that line depends on its transport, and the two differ. On the tmux path
+it detects the dialog and refuses. On the peer socket it queues the message without
+pressing anything — `trySendPeer` runs before TUI detection, so it never looks at the
+screen and never reaches that refusal. A queued message cannot answer a gate; only a
+keystroke can. So a `send` at an open dialog may well exit 0 while the dialog stays up,
+untouched, and that is correct rather than a hole. What must never happen is a keystroke,
+and neither path sends one.
 
 ### List panes
 

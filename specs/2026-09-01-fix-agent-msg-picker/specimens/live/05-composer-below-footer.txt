@@ -1,0 +1,50 @@
+
+❯ Call AskUserQuestion with ONE question: header "Deploy", question "Deploy now or wait?", options "Deploy now" and "Wait for review", each with a description but NO preview at all. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · Deploy now or wait? → Wait for review
+
+⏺ Picker rendered. The answer came back as Wait for review. Nothing further to do.
+
+✻ Baked for 6s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Policy", question "When is a rename allowed?", options "Always allow the rename and migrate everything downstream" and "Refuse while any session
+  still holds the old slug", each with a description AND a preview at least 12 lines long. Do nothing else.
+
+⏺ User answered Claude's questions:
+  ⎿  · When is a rename allowed? → Always allow the rename and migrate everything downstream
+
+⏺ Picker rendered. The answer came back as Always allow the rename and migrate everything downstream. Nothing further to do.
+
+✻ Churned for 10s · done 10:45 PM
+
+❯ Call AskUserQuestion with THREE questions in one call: (1) header "Scope", question "How wide should the refactor go?", options "Just this file" / "Whole package"; (2) header "Reviewer", question
+  "Who reviews it?", options "Alice" / "Bob"; (3) header "Timing", question "Ship when?", options "Now" / "Next week". Every option gets a description and a preview. Do nothing else.
+
+⏺ User declined to answer questions
+  ⎿  · How wide should the refactor go? (Just this file / Whole package)
+     · Who reviews it? (Alice / Bob)
+     · Ship when? (Now / Next week)
+
+✻ Churned for 7s · done 10:45 PM
+
+❯ Call AskUserQuestion with ONE question: header "Cache", question "Which cache approach?", options "Write-through" and "Write-behind", each with a description AND a short preview. Do nothing else.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Cache
+
+Which cache approach?
+
+❯ 1. Write-through                ┌──────────────────────────────────────────┐
+  2. Write-behind                 │ write -> cache -> store                  │
+                                  │ (sync, slower writes)                    │
+                                  └──────────────────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel
+
+  › Message from @agent-msg: [mc-fix-agent-msg-picker:0.0 -> am-variants-60644:0.0] [RELAY] a queued message that will sit under the footer (ctrl+o to expand)

@@ -273,3 +273,31 @@ func TestAnOldAnswerInScrollbackDoesNotConfirmThisOne(t *testing.T) {
 		t.Errorf("error %q does not tell the caller what landed is unconfirmed", err)
 	}
 }
+
+// A picker found with its note editor open and empty. The field is not blank in that
+// state — it shows prose Claude Code writes per question ("Add notes on this design…") —
+// so a relay that reported whatever the field held would tell its caller it had cleared
+// away someone's words when it had cleared nothing.
+//
+// The distinction is made by pressing rather than by reading: C-u moves real text and
+// cannot move a placeholder.
+func TestAnEmptyNoteFieldIsNotReportedAsClearedText(t *testing.T) {
+	pane := &fakePane{frames: []string{pickerNoteEditorOpen}}
+	stubPane(t, pane)
+
+	result, err := Answer(Options{
+		Target:  "test:0.0",
+		Option:  "Write-behind cache",
+		Timeout: 20 * time.Second,
+	})
+	// Whether this run reaches a confirmed answer is not the point — the fake pane never
+	// closes the picker. What must hold either way is that the placeholder was not
+	// reported as somebody's note.
+	if result != nil && result.ClearedNote != "" {
+		t.Errorf("ClearedNote = %q; the field was empty and showed only its placeholder",
+			result.ClearedNote)
+	}
+	if err == nil && result == nil {
+		t.Fatal("Answer returned neither a result nor an error")
+	}
+}

@@ -64,8 +64,8 @@ agent-msg -t target "msg"
 agent-msg answer -t target "Option" --note "..."
   → resolveAndClassify: validate target, require the registry to say "input needed",
                         require the frame's footer to say question picker
-  → planAnswer: refuse multi-question, match the option by TEXT, refuse if a note
-                was given and the picker has no note field
+  → planAnswer: match the option by TEXT — joining labels the preview column wrapped —
+                refuse if a note was given and the picker has no note field
   → [dry-run exits here — nothing has been pressed]
   → AcquireTargetLock (shared with send: same pane, same convention)
   → deliver:

@@ -38,7 +38,11 @@ const keyNoteOpen = "n"
 // the note field, typing into it and closing it again are all recoverable; Enter on the
 // option list is not. Everything that could fail therefore fails before it.
 func (ac *answerContext) deliver() error {
-	if err := ac.confirmUnchanged(); err != nil {
+	q, err := ac.confirmUnchanged()
+	if err != nil {
+		return err
+	}
+	if err := ac.clearForeignNote(q); err != nil {
 		return err
 	}
 	if err := ac.focusTarget(); err != nil {
@@ -113,9 +117,12 @@ func (ac *answerContext) reread() (*modal.Question, string, error) {
 			"nothing was selected", ac.opts.Target, err)
 	}
 	if q.Fingerprint() != ac.question.Fingerprint() {
-		return nil, "", abortedf("the picker on %s changed between reads — it now asks %q; "+
-			"nothing was selected. Re-read it and answer again",
-			ac.opts.Target, q.Prompt)
+		what := ac.question.Diff(q)
+		if what == "" {
+			what = "something outside the question text moved"
+		}
+		return nil, "", abortedf("the picker on %s changed between reads — %s; "+
+			"nothing was selected. Re-read it and answer again", ac.opts.Target, what)
 	}
 	return q, capture, nil
 }
@@ -126,10 +133,11 @@ func (ac *answerContext) rereadPicker() (*modal.Question, error) {
 	return q, err
 }
 
-// confirmUnchanged re-reads purely to assert the modal is still the planned one.
-func (ac *answerContext) confirmUnchanged() error {
-	_, _, err := ac.reread()
-	return err
+// confirmUnchanged re-reads to assert the modal is still the planned one, and hands back
+// what it read so the next step does not read the same frame again.
+func (ac *answerContext) confirmUnchanged() (*modal.Question, error) {
+	q, _, err := ac.reread()
+	return q, err
 }
 
 // focusTarget walks the cursor onto the matched option.
@@ -163,6 +171,76 @@ func (ac *answerContext) focusTarget() error {
 	}
 	return abortedf("could not move the cursor onto %q on %s within %d keypresses; "+
 		"nothing was selected", ac.target.Label, ac.opts.Target, budget)
+}
+
+// clearForeignNote empties a note field that was already open when this relay arrived, and
+// records what it removed.
+//
+// A picker can be found mid-interaction: someone visited the pane, pressed n, and typed.
+// That state has to be resolved before anything else, because every keystroke this verb
+// sends means something different while the editor holds focus — n types an "n", Enter
+// submits the note with no option selected, and the arrow keys move a text cursor rather
+// than the option list.
+//
+// The text is cleared rather than kept, so the answer carries this relay's note or none.
+// It is also reported: a note redefines the option it rides with, and words removed from a
+// live decision should not vanish silently.
+func (ac *answerContext) clearForeignNote(q *modal.Question) error {
+	if !q.NoteEditorOpen {
+		return nil
+	}
+	found := collapse(q.NoteText)
+
+	// Stopping when a press changes nothing rather than when the field reads empty: an
+	// empty field shows placeholder prose, not blank, and that wording is Claude Code's
+	// to change.
+	cleared := false
+	for budget := noteClearAttempts; budget > 0; budget-- {
+		before := q.NoteText
+		if err := ac.press(tmux.KeyClearLine); err != nil {
+			return err
+		}
+		next, stillOpen := ac.openNoteEditor()
+		if !stillOpen {
+			return nil
+		}
+		q = next
+		if q.NoteText == before {
+			break
+		}
+		cleared = true
+	}
+
+	// Whether anything was really there is answered by whether clearing changed it. An
+	// open, empty field is not blank — it shows prose Claude Code writes per question —
+	// so reporting whatever it held would name that placeholder as someone's words. C-u
+	// moves real text and cannot move a placeholder, and needs no knowledge of either.
+	if cleared {
+		ac.result.ClearedNote = found
+		logVerbose(ac.opts.Verbose, "cleared a note left in the field: %q", found)
+	}
+	if showing := noteSurvivor(q, found); showing != "" {
+		return abortedf("could not clear the note already in the field on %s "+
+			"(it still shows %q); answer this one at the pane; nothing was selected",
+			ac.opts.Target, showing)
+	}
+	return ac.press(tmux.KeyEscape)
+}
+
+// noteSurvivor returns what the field is showing when any substantial word of want is
+// still in it, and "" when none are.
+//
+// Measured against specific words rather than against emptiness, because the field is
+// never empty — an empty one shows placeholder prose. Short words are skipped: they turn
+// up inside the placeholder's own wording and would report a clean field as a dirty one.
+func noteSurvivor(q *modal.Question, want string) string {
+	showing := collapse(q.NoteText)
+	for _, word := range strings.Fields(want) {
+		if len(word) > 3 && strings.Contains(showing, word) {
+			return showing
+		}
+	}
+	return ""
 }
 
 // attachNote opens the note field, types the note, and closes the field again.
@@ -284,14 +362,12 @@ func (ac *answerContext) abandonNote() string {
 // never empty — it falls back to placeholder prose. Only our words left behind are a
 // problem worth handing to the human.
 func (ac *answerContext) noteResidue(q *modal.Question) string {
-	showing := collapse(q.NoteText)
-	for _, word := range strings.Fields(ac.opts.Note) {
-		if len(word) > 3 && strings.Contains(showing, word) {
-			return fmt.Sprintf("Part of the note is still in the field on %s (%q); "+
-				"clear it before answering", ac.opts.Target, showing)
-		}
+	showing := noteSurvivor(q, ac.opts.Note)
+	if showing == "" {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("Part of the note is still in the field on %s (%q); "+
+		"clear it before answering", ac.opts.Target, showing)
 }
 
 // openNoteEditor re-reads the pane, reporting the picker only while its note editor still
@@ -331,6 +407,15 @@ func (ac *answerContext) confirmLanded(before int) error {
 		}
 		lastKind = modal.Classify(capture)
 		if lastKind == modal.DialogQuestion {
+			// A multi-question picker does not close on a selection and writes
+			// nothing to the transcript — it moves to its next question and waits
+			// for Submit. So the observable is the picker having left the question
+			// that was answered, not the picker being gone.
+			if ac.question.Multi && ac.movedOff(capture) {
+				logVerbose(ac.opts.Verbose, "confirmed: %q answered, picker moved on",
+					ac.target.Label)
+				return nil
+			}
 			continue
 		}
 		if ac.countAnswered(capture) > before {
@@ -348,6 +433,20 @@ func (ac *answerContext) confirmLanded(before int) error {
 	}
 	return fmt.Errorf("the picker on %s closed but the transcript never showed it "+
 		"answering with %q; what landed is unconfirmed", ac.opts.Target, ac.target.Label)
+}
+
+// movedOff reports the picker having left the question this relay answered.
+//
+// Read from the question on screen rather than from the tab bar: the bar renders every
+// header at once and marks them by colour, which `capture-pane -p` does not carry. The
+// prompt is unambiguous in plain text and it is the thing that changes when a selection
+// lands on a multi-question picker.
+func (ac *answerContext) movedOff(capture string) bool {
+	q, err := modal.Parse(capture)
+	if err != nil {
+		return false
+	}
+	return q.Prompt != ac.question.Prompt
 }
 
 // countAnswered counts how many times the frame shows the chosen option as an answer.
