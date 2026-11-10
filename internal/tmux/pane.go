@@ -134,22 +134,54 @@ func CurrentPane() (string, error) {
 	return out, nil
 }
 
+// maxAncestry bounds the walk up from a pid. A wrapper is one or two shells deep;
+// the bound only guards against a malformed process table looping.
+const maxAncestry = 8
+
 // PaneForPID returns the address of the pane running a given process.
 //
 // The reverse of PanePID, for callers that know a Claude Code pid — from the session
-// registry, or from being its child — but not where it is displayed.
+// registry, or from being its child — but not where it is displayed. When Claude Code
+// was started from a shell, as claude-tmux-resume does, the pane's process is an
+// ancestor rather than the pid itself, so the walk climbs until it meets a pane. It
+// stops at another Claude Code: a session that one started belongs to no pane, and
+// resolving it to the parent's pane would type into the wrong conversation.
 func PaneForPID(pid int) (string, error) {
 	panes, err := ListPanes()
 	if err != nil {
 		return "", err
 	}
-	want := strconv.Itoa(pid)
+	processes, err := readProcesses()
+	if err != nil {
+		return "", fmt.Errorf("read process table: %w", err)
+	}
+	if address, found := paneInAncestry(pid, panesByPID(panes), processes); found {
+		return address, nil
+	}
+	return "", fmt.Errorf("no tmux pane is running pid %d or a shell that started it", pid)
+}
+
+func panesByPID(panes []PaneInfo) map[int]string {
+	addresses := make(map[int]string, len(panes))
 	for _, pane := range panes {
-		if pane.PID == want {
-			return pane.Address, nil
+		if pid, err := strconv.Atoi(pane.PID); err == nil {
+			addresses[pid] = pane.Address
 		}
 	}
-	return "", fmt.Errorf("no tmux pane is running pid %d", pid)
+	return addresses
+}
+
+func paneInAncestry(pid int, panes map[int]string, processes map[int]process) (string, bool) {
+	for step := 0; step < maxAncestry && pid > 1; step++ {
+		if address, found := panes[pid]; found {
+			return address, true
+		}
+		pid = processes[pid].parent
+		if processes[pid].isClaude() {
+			return "", false
+		}
+	}
+	return "", false
 }
 
 // PanePID returns the pid of the process tmux launched in a pane.
