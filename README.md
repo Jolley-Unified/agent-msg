@@ -248,7 +248,9 @@ menu is the case that makes this non-optional — the registry reports it as `id
 injecting there picks a menu entry.
 
 Panes are joined to sessions on `#{pane_pid}`, which is Claude Code's own pid when it is the
-pane's process, walking down to child processes when it was started from a shell. Liveness
+pane's process, walking down to child processes when it was started from a shell. The
+reverse join, from a session to its pane, walks up from Claude Code to the shell that started
+it, and stops at another Claude Code, whose children belong to no pane. Liveness
 comes from the process table rather than file timestamps, matching how Claude Code reaps its
 own stale entries. **A missing registry entry means unknown, never idle** — a session sitting
 in a startup dialog has not written one yet.
