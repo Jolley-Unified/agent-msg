@@ -13,12 +13,13 @@ import (
 // mockProfile implements profile.TUIProfile for testing.
 type mockProfile struct{}
 
-func (m *mockProfile) Name() string                             { return "mock" }
-func (m *mockProfile) DetectTUI(_ string) bool                  { return true }
-func (m *mockProfile) DetectState(_ string) profile.State       { return profile.StateIdle }
-func (m *mockProfile) ParsePromptContent(capture string) string { return capture }
-func (m *mockProfile) ClearInputKeys() []string                 { return nil }
-func (m *mockProfile) SubmitKeys() []string                     { return nil }
+func (m *mockProfile) Name() string { return "mock" }
+func (m *mockProfile) Observe(capture string) (profile.Observation, bool) {
+	return profile.Observation{State: profile.StateIdle, Prompt: capture}, true
+}
+func (m *mockProfile) InputMode(_ string) profile.InputMode { return profile.InputKeys }
+func (m *mockProfile) ClearInputKeys() []string             { return nil }
+func (m *mockProfile) SubmitKeys() []string                 { return nil }
 
 // sequenceCapture returns a CaptureFunc that returns successive values from
 // the provided slice. After the slice is exhausted it repeats the last value.

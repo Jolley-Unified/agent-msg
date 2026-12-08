@@ -19,9 +19,11 @@ internal/
     pane.go             capture-pane, send-keys, list-panes, current-pane
     target.go           Target validation and resolution
 
-  profile/              TUI detection and state parsing (pure logic)
-    profile.go          TUIProfile interface + State enum
-    claudecode.go       Claude Code profile (state detection, prompt parsing)
+  profile/              TUI detection, state parsing, and input policy (pure logic)
+    profile.go          TUIProfile interface, State, InputMode, Observation
+    frame.go            Bottom-anchored viewport slicing and whitespace normalization
+    claudecode.go       Claude Code profile (bottom-chrome detection, prompt parsing, paste chip)
+    agy.go              Antigravity CLI profile (fenced box, overlays, scrolled tail, bracketed paste)
     codex.go            Codex stub profile
     registry.go         Auto-detect which profile matches a pane
 
@@ -108,17 +110,14 @@ identification, where an ambiguous frame is not answerable at all.
 ## TUI Profile System
 
 Each TUI type implements `TUIProfile`:
-- `DetectTUI(capture)` — is this pane running this TUI?
-- `DetectState(capture)` — idle/typing/processing/approval
-- `ParsePromptContent(capture)` — extract user text from prompt area
+- `Name()` — profile identifier (`claude-code`, `agy`, `codex`)
+- `Observe(capture)` — parse one frame into an `Observation` (state, prompt text, raw prompt layout, paste chip / scrolled tail) and report whether the frame belongs to this TUI
+- `InputMode(text)` — choose `InputKeys`, `InputPaste`, or `InputBracketedPaste` for both new sends and prompt restores
 - `ClearInputKeys()` / `SubmitKeys()` — key sequences for the TUI
 
-Claude Code detection uses:
-- Usage stats line: `\d+h:\d+%\(` pattern
-- Permission indicators: `⏵` character
-- Prompt character: `❯` between separator lines (`─{10,}`)
-- Processing: `·.*\(running\)` on the status line
-- Approval: `Allow`/`(y)`/`(n)` patterns without `❯` in prompt area
+`Observation.Contains(expected)` absorbs TUI-specific prompt renderings (Claude Code's `[Pasted text #N]` chip and agy's `↑ N more lines` scrolled tail), so `messenger` has one injection path and one verification path. `Observation.SamePromptBuffer` compares the raw prompt box so multi-line clears that remove a blank row do not stop early.
+
+Both profiles anchor chrome checks at the bottom of the viewport so conversation scrollback or another TUI's mid-turn tips cannot steal detection or poison state.
 
 ## Testability
 

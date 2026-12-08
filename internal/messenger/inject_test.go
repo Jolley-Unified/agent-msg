@@ -1,13 +1,16 @@
 package messenger
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/joshuajolley/agent-msg/internal/profile"
 	"github.com/joshuajolley/agent-msg/internal/tmux"
 )
 
@@ -18,7 +21,7 @@ type keyProfile struct{ mockProfile }
 func (k *keyProfile) ClearInputKeys() []string { return []string{tmux.KeyClearLine} }
 func (k *keyProfile) SubmitKeys() []string     { return []string{tmux.KeyEnter} }
 
-// recordingExecutor stands in for tmux and remembers every key it was asked to send.
+// recordingExecutor stands in for tmux and remembers every call it was asked to run.
 type recordingExecutor struct{ calls [][]string }
 
 func (r *recordingExecutor) Run(args ...string) (string, error) {
@@ -26,7 +29,6 @@ func (r *recordingExecutor) Run(args ...string) (string, error) {
 	return "", nil
 }
 
-// count returns how many recorded calls end with the given key or literal text.
 func (r *recordingExecutor) count(last string) int {
 	n := 0
 	for _, call := range r.calls {
@@ -35,6 +37,15 @@ func (r *recordingExecutor) count(last string) int {
 		}
 	}
 	return n
+}
+
+func (r *recordingExecutor) hasCall(prefix string, flag string) bool {
+	for _, call := range r.calls {
+		if len(call) > 0 && call[0] == prefix && (flag == "" || slices.Contains(call, flag)) {
+			return true
+		}
+	}
+	return false
 }
 
 // fastSend shrinks every delay in the inject path so a test runs in milliseconds.
@@ -49,6 +60,11 @@ func fastSend(t *testing.T) {
 
 func newInjectContext(t *testing.T, message string, captures []string) (*sendContext, *recordingExecutor) {
 	t.Helper()
+	return newInjectContextWithProfile(t, &keyProfile{}, message, captures)
+}
+
+func newInjectContextWithProfile(t *testing.T, prof profile.TUIProfile, message string, captures []string) (*sendContext, *recordingExecutor) {
+	t.Helper()
 	fastSend(t)
 	exec := &recordingExecutor{}
 	prev := tmux.DefaultExecutor
@@ -56,7 +72,8 @@ func newInjectContext(t *testing.T, message string, captures []string) (*sendCon
 	t.Cleanup(func() { tmux.DefaultExecutor = prev })
 	sc := &sendContext{
 		opts:        SendOptions{Target: "t:0.0", Message: message, Raw: true},
-		prof:        &keyProfile{},
+		ctx:         context.Background(),
+		prof:        prof,
 		captureFunc: sequenceCapture(captures),
 		result:      &SendResult{MessageSent: message},
 	}
@@ -67,13 +84,14 @@ func newInjectContext(t *testing.T, message string, captures []string) (*sendCon
 
 func TestClearUntilEmpty_PressesOncePerLineLeft(t *testing.T) {
 	sc, exec := newInjectContext(t, "", []string{"line1\nline2", "line1", ""})
+	before := profile.Observation{Prompt: "line1\nline2\nline3"}
 
-	remaining, cleared, err := sc.clearUntilEmpty("line1\nline2\nline3")
+	remaining, cleared, err := sc.clearUntilEmpty(&before)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !cleared || remaining != "" {
-		t.Errorf("got cleared=%v remaining=%q, want cleared with nothing left", cleared, remaining)
+	if !cleared || remaining.Prompt != "" {
+		t.Errorf("got cleared=%v remaining=%q, want cleared with nothing left", cleared, remaining.Prompt)
 	}
 	if got := exec.count(tmux.KeyClearLine); got != 3 {
 		t.Errorf("pressed clear %d times, want 3 (one per line)", got)
@@ -83,12 +101,12 @@ func TestClearUntilEmpty_PressesOncePerLineLeft(t *testing.T) {
 func TestClearUntilEmpty_StopsWhenAPressChangesNothing(t *testing.T) {
 	sc, exec := newInjectContext(t, "", []string{"suggested next message", "suggested next message"})
 
-	remaining, cleared, err := sc.clearUntilEmpty("")
+	remaining, cleared, err := sc.clearUntilEmpty(nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !cleared || remaining != "suggested next message" {
-		t.Errorf("got cleared=%v remaining=%q, want cleared with the rendered text reported", cleared, remaining)
+	if !cleared || remaining.Prompt != "suggested next message" {
+		t.Errorf("got cleared=%v remaining=%q, want cleared with the rendered text reported", cleared, remaining.Prompt)
 	}
 	if got := exec.count(tmux.KeyClearLine); got != 2 {
 		t.Errorf("pressed clear %d times, want 2 (the second proved nothing changes)", got)
@@ -97,13 +115,14 @@ func TestClearUntilEmpty_StopsWhenAPressChangesNothing(t *testing.T) {
 
 func TestClearUntilEmpty_FirstPressUnchangedFromBeforeIsClear(t *testing.T) {
 	sc, exec := newInjectContext(t, "", []string{"suggested next message"})
+	before := profile.Observation{Prompt: "suggested next message"}
 
-	remaining, cleared, err := sc.clearUntilEmpty("suggested next message")
+	remaining, cleared, err := sc.clearUntilEmpty(&before)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !cleared || remaining != "suggested next message" {
-		t.Errorf("got cleared=%v remaining=%q, want cleared on the first press", cleared, remaining)
+	if !cleared || remaining.Prompt != "suggested next message" {
+		t.Errorf("got cleared=%v remaining=%q, want cleared on the first press", cleared, remaining.Prompt)
 	}
 	if got := exec.count(tmux.KeyClearLine); got != 1 {
 		t.Errorf("pressed clear %d times, want 1", got)
@@ -117,7 +136,7 @@ func TestClearUntilEmpty_CapsPressesOnAPromptThatKeepsChanging(t *testing.T) {
 		return "frame " + strconv.FormatInt(atomic.AddInt64(&n, 1), 10), nil
 	}
 
-	_, cleared, err := sc.clearUntilEmpty("")
+	_, cleared, err := sc.clearUntilEmpty(nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -126,6 +145,33 @@ func TestClearUntilEmpty_CapsPressesOnAPromptThatKeepsChanging(t *testing.T) {
 	}
 	if got := exec.count(tmux.KeyClearLine); got != maxClearPresses {
 		t.Errorf("pressed clear %d times, want the cap of %d", got, maxClearPresses)
+	}
+}
+
+// In agy, clearing a multi-line draft can remove a blank row while keeping the trimmed
+// Prompt text equal across two consecutive captures. clearUntilEmpty must keep clearing
+// until the buffer is actually empty.
+func TestClearUntilEmpty_AgyKeepsClearingAcrossBlankRows(t *testing.T) {
+	frame := func(body string) string {
+		return "────────────────────────────────────────\n" + body + "\n────────────────────────────────────────"
+	}
+	beforeFrame := frame("> line1\n  \n  line2")
+	agyProf := &profile.Agy{}
+	beforeObs, _ := agyProf.Observe(beforeFrame)
+
+	captures := []string{
+		frame("> line1\n  \n  "), // trimmed Prompt is "line1", box height 3
+		frame("> line1"),         // trimmed Prompt is STILL "line1", box height 1
+		frame(">"),               // empty
+	}
+	sc, _ := newInjectContextWithProfile(t, agyProf, "", captures)
+
+	remaining, cleared, err := sc.clearUntilEmpty(&beforeObs)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cleared || remaining.Prompt != "" {
+		t.Errorf("got cleared=%v remaining=%q, want cleared empty buffer", cleared, remaining.Prompt)
 	}
 }
 
@@ -158,11 +204,57 @@ func TestClearInput_RenderedTextIsNotRestored(t *testing.T) {
 	}
 }
 
+// --- writeText / restorePrompt ---
+
+func TestAgyUsesBracketedPasteForMultilineAndLongSendsAndRestores(t *testing.T) {
+	longMulti := strings.Repeat("x", 600) + "\nsecond line"
+	sc, exec := newInjectContextWithProfile(t, &profile.Agy{}, longMulti, nil)
+	if err := sc.typeMessage(); err != nil {
+		t.Fatalf("typeMessage failed: %v", err)
+	}
+	if !exec.hasCall("paste-buffer", "-p") {
+		t.Fatalf("expected bracketed paste (-p) for long multi-line agy send, calls=%v", exec.calls)
+	}
+
+	exec.calls = nil
+	sc.result.SavedPrompt = "draft line 1\ndraft line 2"
+	if err := sc.restorePrompt(); err != nil {
+		t.Fatalf("restorePrompt failed: %v", err)
+	}
+	if !exec.hasCall("paste-buffer", "-p") {
+		t.Fatalf("expected bracketed paste (-p) when restoring multi-line agy draft, calls=%v", exec.calls)
+	}
+}
+
+// --- waitForReady (--force on processing vs refusal on dialog) ---
+
+func TestWaitForReady_ForceAllowsProcessingOnAgyButStillRefusesDialogs(t *testing.T) {
+	processingFrame := "⣷  Running command... 2s\n────────────────────────────────────────\n>\n────────────────────────────────────────"
+	sc, _ := newInjectContextWithProfile(t, &profile.Agy{}, "hello", []string{processingFrame})
+	sc.opts.Force = true
+
+	state, _, err := sc.waitForReady()
+	if err != nil {
+		t.Fatalf("waitForReady(--force) on processing agy pane returned error: %v", err)
+	}
+	if state != profile.StateProcessing {
+		t.Errorf("state = %v, want processing", state)
+	}
+
+	approvalFrame := "Command\n────────────────────────────────────────\nRun this command?\n> 1. Yes, run command\n  ↑/↓ Navigate · tab Amend"
+	scApproval, _ := newInjectContextWithProfile(t, &profile.Agy{}, "hello", []string{approvalFrame})
+	scApproval.opts.Force = true
+
+	if _, _, err := scApproval.waitForReady(); err == nil {
+		t.Fatal("waitForReady(--force) on approval prompt must refuse")
+	} else if outcomeOf(err) != OutcomeRefused {
+		t.Errorf("outcome = %q, want %q (err=%v)", outcomeOf(err), OutcomeRefused, err)
+	}
+}
+
 // --- injectAndVerify ---
 
 func TestInjectAndVerify_TypesAgainWhenTheTextNeverShows(t *testing.T) {
-	// First attempt: two captures without the text. Clear: empty. Second attempt: the
-	// text is there, Enter, and the next capture shows it gone.
 	sc, exec := newInjectContext(t, "hello", []string{"", "", "", "hello", ""})
 
 	if err := sc.injectAndVerify(); err != nil {
@@ -202,7 +294,6 @@ func TestInjectAndVerify_GivesUpWithAnEmptyBufferAfterTheSecondMiss(t *testing.T
 }
 
 func TestInjectAndVerify_DoesNotTypeAgainAfterEnter(t *testing.T) {
-	// In buffer at once; still there through every delivery poll; cleared on the way out.
 	sc, exec := newInjectContext(t, "hello", []string{"hello", "hello", "hello", "hello", ""})
 
 	err := sc.injectAndVerify()

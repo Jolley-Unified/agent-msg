@@ -95,17 +95,28 @@ func parsePaneList(output string) []PaneInfo {
 	return panes
 }
 
-// PasteToPane injects text into a pane via tmux's paste buffer.
-// Uses a named buffer ("agent-msg") to avoid clobbering the user's clipboard.
-// The buffer is deleted after pasting (-d flag).
-// This triggers the TUI's paste detection (e.g., Claude Code shows "[Pasted text #N]").
+// PasteToPane injects text into a pane via a named tmux paste buffer ("agent-msg")
+// without bracketed paste escapes. Using a named buffer with -d avoids touching the
+// user's clipboard.
 func PasteToPane(target, text string) error {
-	_, err := DefaultExecutor.Run("set-buffer", "-b", "agent-msg", "--", text)
-	if err != nil {
+	return pasteToPane(target, text, false)
+}
+
+// BracketedPasteToPane injects text wrapped in terminal bracketed paste escapes (-p),
+// so TUIs that submit on raw newlines keep embedded newlines as literal text.
+func BracketedPasteToPane(target, text string) error {
+	return pasteToPane(target, text, true)
+}
+
+func pasteToPane(target, text string, bracketed bool) error {
+	if _, err := DefaultExecutor.Run("set-buffer", "-b", "agent-msg", "--", text); err != nil {
 		return fmt.Errorf("set-buffer: %w", err)
 	}
-	_, err = DefaultExecutor.Run("paste-buffer", "-b", "agent-msg", "-t", target, "-d")
-	if err != nil {
+	args := []string{"paste-buffer", "-b", "agent-msg", "-t", target, "-d"}
+	if bracketed {
+		args = append(args, "-p")
+	}
+	if _, err := DefaultExecutor.Run(args...); err != nil {
 		return fmt.Errorf("paste-buffer to %s: %w", target, err)
 	}
 	return nil
@@ -140,12 +151,13 @@ const maxAncestry = 8
 
 // PaneForPID returns the address of the pane running a given process.
 //
-// The reverse of PanePID, for callers that know a Claude Code pid — from the session
-// registry, or from being its child — but not where it is displayed. When Claude Code
+// The reverse of PanePID, for callers that know an agent pid — from the session
+// registry, or from being its child — but not where it is displayed. When an agent
 // was started from a shell, as claude-tmux-resume does, the pane's process is an
 // ancestor rather than the pid itself, so the walk climbs until it meets a pane. It
-// stops at another Claude Code: a session that one started belongs to no pane, and
-// resolving it to the parent's pane would type into the wrong conversation.
+// stops at another agent process (claude or agy): a session that one started belongs
+// to no pane, and resolving it to the parent's pane would type into the wrong
+// conversation.
 func PaneForPID(pid int) (string, error) {
 	panes, err := ListPanes()
 	if err != nil {
@@ -177,7 +189,7 @@ func paneInAncestry(pid int, panes map[int]string, processes map[int]process) (s
 			return address, true
 		}
 		pid = processes[pid].parent
-		if processes[pid].isClaude() {
+		if processes[pid].isAgent() {
 			return "", false
 		}
 	}

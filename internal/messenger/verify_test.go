@@ -8,11 +8,11 @@ import (
 	"github.com/joshuajolley/agent-msg/internal/profile"
 )
 
-// fakeClaude is a minimal TUIProfile for testing.
-// It delegates to the real ClaudeCode profile for parsing.
-var fakeClaude profile.TUIProfile = &profile.ClaudeCode{}
+var (
+	fakeClaude profile.TUIProfile = &profile.ClaudeCode{}
+	fakeAgy    profile.TUIProfile = &profile.Agy{}
+)
 
-// paneWithPrompt builds a fake capture-pane output with text in the prompt area.
 func paneWithPrompt(userText string) string {
 	prompt := "❯"
 	if userText != "" {
@@ -23,6 +23,10 @@ func paneWithPrompt(userText string) string {
 %s
 ────────────────────────────────────────
 5h:13%%(4h0m) wk:39%%(4h0m) | ctx:6%%`, prompt)
+}
+
+func agyPaneWithPrompt(body string) string {
+	return fmt.Sprintf("────────────────────────────────────────\n> %s\n────────────────────────────────────────", body)
 }
 
 // --- VerifyInBuffer ---
@@ -66,15 +70,55 @@ func TestVerifyInBuffer_ErrorOnCaptureFail(t *testing.T) {
 	}
 }
 
+func TestVerifyInBuffer_TrueWhenClaudePasteChipPresent(t *testing.T) {
+	for _, chip := range []string{"[Pasted text #1]", "[Pasted text #42]"} {
+		capture := func() (string, error) {
+			return paneWithPrompt(chip), nil
+		}
+		ok, err := VerifyInBuffer(capture, "the pasted message", fakeClaude)
+		if err != nil {
+			t.Fatalf("unexpected error for %s: %v", chip, err)
+		}
+		if !ok {
+			t.Errorf("expected true for %s", chip)
+		}
+	}
+}
+
+func TestVerifyInBuffer_TolerantOfWrapping(t *testing.T) {
+	capture := func() (string, error) {
+		return paneWithPrompt("a long handoff\n  instruction that\n  wrapped"), nil
+	}
+
+	ok, err := VerifyInBuffer(capture, "a long handoff instruction that wrapped", fakeClaude)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true despite line wrapping")
+	}
+}
+
+func TestVerifyInBuffer_AgyScrolledTallPrompt(t *testing.T) {
+	capture := func() (string, error) {
+		return agyPaneWithPrompt("↑ 10 more lines\n  line 11\n  line 12"), nil
+	}
+
+	ok, err := VerifyInBuffer(capture, "line 1\nline 2\nline 11\nline 12", fakeAgy)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected true when scrolled agy prompt shows the message tail")
+	}
+}
+
 // --- VerifyDelivered ---
 
 func TestVerifyDelivered_TrueWhenMessageDisappears(t *testing.T) {
 	var calls atomic.Int32
-
-	// First call: message still in prompt. Second call: prompt is empty.
 	capture := func() (string, error) {
-		n := calls.Add(1)
-		if n == 1 {
+		if calls.Add(1) == 1 {
 			return paneWithPrompt("deploy the thing"), nil
 		}
 		return paneWithPrompt(""), nil
@@ -106,126 +150,16 @@ func TestVerifyDelivered_FalseWhenMessagePersists(t *testing.T) {
 	}
 }
 
-func TestVerifyDelivered_ErrorOnCaptureFail(t *testing.T) {
-	capture := func() (string, error) {
-		return "", fmt.Errorf("pane gone")
-	}
-
-	_, err := VerifyDelivered(capture, "anything", fakeClaude)
-	if err == nil {
-		t.Error("expected error when capture fails")
-	}
-}
-
-// --- VerifyPasteInBuffer ---
-
-func TestVerifyPasteInBuffer_TrueWhenPasteBlockPresent(t *testing.T) {
-	capture := func() (string, error) {
-		return paneWithPrompt("[Pasted text #1]"), nil
-	}
-
-	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !ok {
-		t.Error("expected true when paste block is in prompt")
-	}
-}
-
-func TestVerifyPasteInBuffer_FalseWhenNoPasteBlock(t *testing.T) {
-	capture := func() (string, error) {
-		return paneWithPrompt("regular text"), nil
-	}
-
-	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if ok {
-		t.Error("expected false when no paste block in prompt")
-	}
-}
-
-func TestVerifyPasteInBuffer_MatchesHigherNumbers(t *testing.T) {
-	capture := func() (string, error) {
-		return paneWithPrompt("[Pasted text #42]"), nil
-	}
-
-	ok, err := VerifyPasteInBuffer(capture, "the pasted message", fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !ok {
-		t.Error("expected true for [Pasted text #42]")
-	}
-}
-
-// TestVerifyPasteInBuffer_TrueWhenRenderedInline covers the case that stranded a message
-// in a live pane: Claude Code expanded the paste instead of collapsing it to a chip, the
-// chip-only check reported failure, and the send aborted with the text already typed.
-func TestVerifyPasteInBuffer_TrueWhenRenderedInline(t *testing.T) {
-	const msg = "a long handoff instruction that Claude Code chose to render in full"
-	capture := func() (string, error) {
-		return paneWithPrompt(msg), nil
-	}
-
-	ok, err := VerifyPasteInBuffer(capture, msg, fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !ok {
-		t.Error("expected true when the pasted text is rendered inline rather than as a chip")
-	}
-}
-
-// TestVerifyPasteInBuffer_TolerantOfWrapping pins that terminal line wrapping does not
-// read as a failed paste — the pane breaks lines wherever it likes.
-func TestVerifyPasteInBuffer_TolerantOfWrapping(t *testing.T) {
-	capture := func() (string, error) {
-		return paneWithPrompt("a long handoff\n  instruction that\n  wrapped"), nil
-	}
-
-	ok, err := VerifyPasteInBuffer(capture, "a long handoff instruction that wrapped", fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !ok {
-		t.Error("expected true despite the pane wrapping the pasted text across lines")
-	}
-}
-
-// --- VerifyPasteDelivered ---
-
-// TestVerifyPasteDelivered_FalseWhenInlineTextRemains is the delivery-side counterpart:
-// an expanded paste still sitting in the prompt means Enter never took.
-func TestVerifyPasteDelivered_FalseWhenInlineTextRemains(t *testing.T) {
-	const msg = "an instruction that never got submitted"
-	capture := func() (string, error) {
-		return paneWithPrompt(msg), nil
-	}
-
-	ok, err := VerifyPasteDelivered(capture, msg, fakeClaude)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if ok {
-		t.Error("expected false while the pasted text is still sitting in the prompt")
-	}
-}
-
-func TestVerifyPasteDelivered_TrueWhenPasteBlockDisappears(t *testing.T) {
+func TestVerifyDelivered_TrueWhenPasteChipDisappears(t *testing.T) {
 	var calls atomic.Int32
-
 	capture := func() (string, error) {
-		n := calls.Add(1)
-		if n == 1 {
+		if calls.Add(1) == 1 {
 			return paneWithPrompt("[Pasted text #1]"), nil
 		}
 		return paneWithPrompt(""), nil
 	}
 
-	ok, err := VerifyPasteDelivered(capture, "the pasted message", fakeClaude)
+	ok, err := VerifyDelivered(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -234,16 +168,27 @@ func TestVerifyPasteDelivered_TrueWhenPasteBlockDisappears(t *testing.T) {
 	}
 }
 
-func TestVerifyPasteDelivered_FalseWhenPasteBlockPersists(t *testing.T) {
+func TestVerifyDelivered_FalseWhenPasteChipPersists(t *testing.T) {
 	capture := func() (string, error) {
 		return paneWithPrompt("[Pasted text #1]"), nil
 	}
 
-	ok, err := VerifyPasteDelivered(capture, "the pasted message", fakeClaude)
+	ok, err := VerifyDelivered(capture, "the pasted message", fakeClaude)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if ok {
 		t.Error("expected false when paste block persists")
+	}
+}
+
+func TestVerifyDelivered_ErrorOnCaptureFail(t *testing.T) {
+	capture := func() (string, error) {
+		return "", fmt.Errorf("pane gone")
+	}
+
+	_, err := VerifyDelivered(capture, "anything", fakeClaude)
+	if err == nil {
+		t.Error("expected error when capture fails")
 	}
 }

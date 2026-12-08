@@ -20,8 +20,13 @@ func newListCmd() *cobra.Command {
 		Long: `Scans all tmux panes, detects running AI agent TUIs, and displays their state.
 
 SESSION is what Claude Code reports about itself and is authoritative for whether the
-agent is working. PANE is what the terminal shows, which additionally catches modal
-dialogs the session registry reports as idle.`,
+agent is working. PANE is what the terminal shows, which covers non-Claude TUIs (such as
+agy) and catches modal dialogs the session registry reports as idle.
+
+Use an ADDRESS value as the -t argument to agent-msg send (see agent-msg send --help).
+
+Example:
+  agent-msg send -t work:0.1 "Migration ran on dev."`,
 		RunE: runList,
 	}
 }
@@ -58,7 +63,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		detected := registry.Detect(content)
+		detected, obs := registry.Detect(content)
 		if detected == nil {
 			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", pane.Address, "unknown", "-", "-", "-")
 			continue
@@ -75,8 +80,8 @@ func runList(cmd *cobra.Command, args []string) error {
 			pane.Address,
 			detected.Name(),
 			sessionState,
-			detected.DetectState(content),
-			format.Truncate(detected.ParsePromptContent(content), 40))
+			obs.State,
+			format.Truncate(obs.Prompt, 40))
 	}
 
 	return nil

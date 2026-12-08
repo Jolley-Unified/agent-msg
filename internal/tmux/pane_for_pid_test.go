@@ -61,6 +61,22 @@ func TestPaneForPIDStopsAtAnotherClaude(t *testing.T) {
 	}
 }
 
+// A headless agy process started by an agy pane (for example via launch-agent)
+// belongs to no pane and must not resolve to its parent agy pane.
+func TestPaneForPIDStopsAtAnotherAgy(t *testing.T) {
+	const agyPanes = "agy:0.0\tagy\t0\t0\t120\t40\tagy\t210"
+	useMock(t, &MockExecutor{Response: agyPanes})
+	useProcesses(t, map[int]process{
+		411: {parent: 410, command: "/usr/local/bin/agy"},
+		410: {parent: 210, command: "zsh"},
+		210: {parent: 1, command: "agy"},
+	})
+
+	if got, err := PaneForPID(411); err == nil {
+		t.Fatalf("PaneForPID(411) = %q; want an error, it belongs to no pane", got)
+	}
+}
+
 func TestPaneForPIDWithNoPaneAncestor(t *testing.T) {
 	useMock(t, &MockExecutor{Response: twoPanes})
 	useProcesses(t, map[int]process{

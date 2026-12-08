@@ -136,7 +136,7 @@ const nonCCPane = `joshuajolley@Joshuas-MacBook-Pro ~ % ls
 Desktop  Documents  Downloads
 joshuajolley@Joshuas-MacBook-Pro ~ %`
 
-func TestDetectTUI(t *testing.T) {
+func TestObserveDetectTUI(t *testing.T) {
 	tests := []struct {
 		name   string
 		input  string
@@ -152,15 +152,15 @@ func TestDetectTUI(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := cc.DetectTUI(tt.input)
+			_, got := cc.Observe(tt.input)
 			if got != tt.expect {
-				t.Errorf("DetectTUI = %v, want %v", got, tt.expect)
+				t.Errorf("Observe ok = %v, want %v", got, tt.expect)
 			}
 		})
 	}
 }
 
-func TestDetectState(t *testing.T) {
+func TestObserveState(t *testing.T) {
 	tests := []struct {
 		name   string
 		input  string
@@ -178,9 +178,12 @@ func TestDetectState(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := cc.DetectState(tt.input)
-			if got != tt.expect {
-				t.Errorf("DetectState = %v, want %v", got, tt.expect)
+			obs, ok := cc.Observe(tt.input)
+			if !ok {
+				t.Fatalf("Observe ok = false, want true")
+			}
+			if obs.State != tt.expect {
+				t.Errorf("Observe.State = %v, want %v", obs.State, tt.expect)
 			}
 		})
 	}
@@ -202,8 +205,9 @@ func TestStatesRefusingInput(t *testing.T) {
 	}
 	for _, tt := range refuse {
 		t.Run(tt.name, func(t *testing.T) {
-			if state := cc.DetectState(tt.input); state.AcceptsInput() {
-				t.Errorf("DetectState = %v, which accepts input; want a refusing state", state)
+			obs, _ := cc.Observe(tt.input)
+			if obs.State.AcceptsInput() {
+				t.Errorf("Observe.State = %v, which accepts input; want a refusing state", obs.State)
 			}
 		})
 	}
@@ -213,9 +217,10 @@ func TestStatesRefusingInput(t *testing.T) {
 // capture came from a session the registry reported as "busy"; nothing in the rendering
 // says so. It is why messenger consults the session registry first.
 func TestBusyIsSometimesUnscrapeable(t *testing.T) {
-	if got := cc.DetectState(busyButIdleLookingPane); got != StateIdle {
-		t.Errorf("DetectState = %v, want %v — if this now detects busy, the scrape "+
-			"has gained a signal it did not have and the comment above is stale", got, StateIdle)
+	obs, _ := cc.Observe(busyButIdleLookingPane)
+	if obs.State != StateIdle {
+		t.Errorf("Observe.State = %v, want %v — if this now detects busy, the scrape "+
+			"has gained a signal it did not have and the comment above is stale", obs.State, StateIdle)
 	}
 }
 
@@ -248,9 +253,9 @@ func TestParsePromptContent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := cc.ParsePromptContent(tt.input)
-			if got != tt.expect {
-				t.Errorf("ParsePromptContent = %q, want %q", got, tt.expect)
+			obs, _ := cc.Observe(tt.input)
+			if obs.Prompt != tt.expect {
+				t.Errorf("Observe.Prompt = %q, want %q", obs.Prompt, tt.expect)
 			}
 		})
 	}
@@ -265,15 +270,18 @@ func TestExtractPromptArea(t *testing.T) {
 
 func TestRegistryDetect(t *testing.T) {
 	reg := NewRegistry()
-	p := reg.Detect(idlePane)
+	p, obs := reg.Detect(idlePane)
 	if p == nil {
 		t.Fatal("expected to detect a profile")
 	}
 	if p.Name() != "claude-code" {
 		t.Errorf("detected %q, want %q", p.Name(), "claude-code")
 	}
+	if obs.State != StateIdle {
+		t.Errorf("detected state %v, want %v", obs.State, StateIdle)
+	}
 
-	p = reg.Detect(nonCCPane)
+	p, _ = reg.Detect(nonCCPane)
 	if p != nil {
 		t.Errorf("expected nil for non-CC pane, got %q", p.Name())
 	}
@@ -287,7 +295,8 @@ func TestIdleSurvivesAStatuslineWithNoResetParenthetical(t *testing.T) {
 	if got := extractPromptArea(idlePaneWithoutResetParenthetical); got == "" {
 		t.Fatal("no prompt area found; the stats-line anchor did not match without its parenthetical")
 	}
-	if got := cc.DetectState(idlePaneWithoutResetParenthetical); got != StateIdle {
-		t.Errorf("DetectState = %v, want %v; the prose above the prompt is conversation, not a gate", got, StateIdle)
+	obs, ok := cc.Observe(idlePaneWithoutResetParenthetical)
+	if !ok || obs.State != StateIdle {
+		t.Errorf("Observe = (%v, %v), want (%v, true); the prose above the prompt is conversation, not a gate", obs.State, ok, StateIdle)
 	}
 }
