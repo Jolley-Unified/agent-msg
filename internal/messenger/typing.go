@@ -22,7 +22,9 @@ func DetectTyping(capture CaptureFunc, p profile.TUIProfile) (bool, error) {
 		return false, err
 	}
 
-	return p.ParsePromptContent(first) != p.ParsePromptContent(second), nil
+	firstObs, _ := p.Observe(first)
+	secondObs, _ := p.Observe(second)
+	return firstObs.Prompt != secondObs.Prompt, nil
 }
 
 // WaitForLull polls capture at 200ms intervals until prompt content has been
@@ -33,7 +35,8 @@ func WaitForLull(ctx context.Context, capture CaptureFunc, p profile.TUIProfile,
 	if err != nil {
 		return err
 	}
-	lastContent := p.ParsePromptContent(initial)
+	initialObs, _ := p.Observe(initial)
+	lastContent := initialObs.Prompt
 	stableSince := time.Now()
 
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -48,9 +51,9 @@ func WaitForLull(ctx context.Context, capture CaptureFunc, p profile.TUIProfile,
 			if err != nil {
 				return err
 			}
-			content := p.ParsePromptContent(raw)
-			if content != lastContent {
-				lastContent = content
+			obs, _ := p.Observe(raw)
+			if obs.Prompt != lastContent {
+				lastContent = obs.Prompt
 				stableSince = time.Now()
 			} else if time.Since(stableSince) >= threshold {
 				return nil

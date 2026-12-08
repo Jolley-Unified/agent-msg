@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/eventlog"
@@ -79,7 +80,7 @@ type sendContext struct {
 	prof        profile.TUIProfile
 	captureFunc CaptureFunc
 	result      *SendResult
-	usedPaste   bool // true when message was injected via paste-buffer
+	savedObs    profile.Observation
 	sessions    *session.Store
 	panePID     int    // 0 when the pane's pid could not be resolved
 	sessionPID  int    // pid owning the registry entry; 0 when there is none
@@ -238,14 +239,14 @@ func (sc *sendContext) detectWithRetry() (profile.TUIProfile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("capture pane: %w", err)
 		}
-		if prof := registry.Detect(capture); prof != nil {
+		if prof, _ := registry.Detect(capture); prof != nil {
 			if attempt > 1 {
 				logVerbose(sc.opts.Verbose, "detected TUI on attempt %d", attempt)
 			}
 			return prof, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("target %s: unknown TUI type (not Claude Code, Codex, etc.)", sc.opts.Target)
+			return nil, fmt.Errorf("target %s: unknown TUI type (known: %s)", sc.opts.Target, strings.Join(registry.Names(), ", "))
 		}
 		select {
 		case <-sc.ctx.Done():
@@ -316,11 +317,12 @@ func (sc *sendContext) waitForReady() (profile.State, string, error) {
 	defer ticker.Stop()
 
 	for {
-		capture, err := tmux.CapturePaneContent(sc.opts.Target)
+		capture, err := sc.capture()
 		if err != nil {
 			return profile.StateUnknown, "", fmt.Errorf("capture pane: %w", err)
 		}
-		state := sc.prof.DetectState(capture)
+		obs, _ := sc.prof.Observe(capture)
+		state := obs.State
 		sess := sc.lookupSession()
 
 		status := ""
@@ -340,13 +342,15 @@ func (sc *sendContext) waitForReady() (profile.State, string, error) {
 					"(the message would be read as the answer)", sc.opts.Target, sess.WaitingFor)
 		}
 
-		// Readiness is a conjunction over two signals, one of which may be absent: a
-		// non-Claude TUI, or a Claude session that has not written its registry file yet.
-		// Absent means unknown, so the scrape carries it alone — but --force has to mean
-		// the same thing either way, which is why it is tested here rather than inside a
-		// has-a-session branch.
-		if state.AcceptsInput() && (sess == nil || sess.Ready() || sc.opts.Force) {
-			if sess != nil && !sess.Ready() {
+		// Readiness requires both pane and session signals (when a session exists) to
+		// agree. Under --force, a busy target (pane processing or session busy) is
+		// allowed through, while dialogs and unknown states stay blocked.
+		paneReady := state.AcceptsInput() || (sc.opts.Force && state == profile.StateProcessing)
+		sessionReady := sess == nil || sess.Ready() || sc.opts.Force
+		if paneReady && sessionReady {
+			if !state.AcceptsInput() {
+				logVerbose(sc.opts.Verbose, "target pane is %s, sending anyway (--force)", state)
+			} else if sess != nil && !sess.Ready() {
 				logVerbose(sc.opts.Verbose, "target is %s, sending anyway (--force)", sess.Describe())
 			}
 			return state, status, nil
@@ -386,13 +390,23 @@ func (sc *sendContext) handleTypingLull() error {
 	return nil
 }
 
+// capture reads the pane via captureFunc when injected (tests) or tmux directly.
+func (sc *sendContext) capture() (string, error) {
+	if sc.captureFunc != nil {
+		return sc.captureFunc()
+	}
+	return tmux.CapturePaneContent(sc.opts.Target)
+}
+
 // captureAndFormat saves existing prompt content and builds the message.
 func (sc *sendContext) captureAndFormat() error {
-	capture, err := tmux.CapturePaneContent(sc.opts.Target)
+	capture, err := sc.capture()
 	if err != nil {
 		return fmt.Errorf("capture prompt: %w", err)
 	}
-	sc.result.SavedPrompt = sc.prof.ParsePromptContent(capture)
+	obs, _ := sc.prof.Observe(capture)
+	sc.savedObs = obs
+	sc.result.SavedPrompt = obs.Prompt
 	if sc.result.SavedPrompt != "" {
 		logVerbose(sc.opts.Verbose, "saved prompt content: %q", format.Truncate(sc.result.SavedPrompt, 50))
 	}
@@ -447,7 +461,7 @@ func (sc *sendContext) injectAndVerify() error {
 			return err
 		}
 		logVerbose(sc.opts.Verbose, "attempt %d/%d: %v; clearing and typing again", attempt, injectAttempts, err)
-		_, cleared, clearErr := sc.clearUntilEmpty("")
+		_, cleared, clearErr := sc.clearUntilEmpty(nil)
 		if clearErr != nil {
 			sc.result.SavedPrompt = ""
 			return clearErr
@@ -463,7 +477,7 @@ func (sc *sendContext) injectAndVerify() error {
 // nature — it is already running on the failure path — so problems are logged, not raised.
 func (sc *sendContext) abandonInjection() {
 	logVerbose(sc.opts.Verbose, "send failed after injection, clearing the stranded message")
-	if _, cleared, err := sc.clearUntilEmpty(""); err != nil {
+	if _, cleared, err := sc.clearUntilEmpty(nil); err != nil {
 		logVerbose(sc.opts.Verbose, "could not clear stranded message: %v", err)
 	} else if !cleared {
 		logVerbose(sc.opts.Verbose, "prompt still changing after %d clears; giving up", maxClearPresses)
@@ -471,94 +485,95 @@ func (sc *sendContext) abandonInjection() {
 	sc.result.SavedPrompt = "" // nothing to restore on top of a buffer we just abandoned
 }
 
-// maxClearPresses bounds clearUntilEmpty. Claude Code's clear key deletes one visual line,
-// so a wrapped message needs a press per line it wrapped to; twenty covers anything under
-// the paste threshold on the narrowest pane in use, and stops a pane that redraws something
-// new after every press from being hammered forever.
+// maxClearPresses bounds clearUntilEmpty. One clear step removes at least one visual
+// line; twenty covers long drafts and stops an ever-changing pane from looping forever.
 const maxClearPresses = 20
 
-// clearUntilEmpty presses the clear key until the prompt reads empty or a press changes
-// nothing, and reports the text left showing and whether the buffer is clear. before is
-// the prompt's content ahead of the first press, "" when unknown; a first press that leaves
-// it reading before changed nothing.
+// clearUntilEmpty sends ClearInputKeys until the prompt reads empty or a clear step
+// changes neither the prompt text nor its raw box layout. before is the observation
+// ahead of the first press, or nil when unknown.
 //
-// One press is not enough. In Claude Code, C-u kills one visual line, and a message the pane
-// wrapped leaves every line but the last behind — the "/goal … naming the" fragment found
-// stranded in a worker's input box on 2026-09-02 was exactly that: the send's own cleanup
-// had deleted the word "blocker" and called the buffer clear.
-//
-// A press that changes nothing counts as clear because of what Claude Code draws once the
-// buffer empties: a suggested next message, in the place and style of typed text. Pressing
-// again would not change that either.
-func (sc *sendContext) clearUntilEmpty(before string) (string, bool, error) {
-	previous := before
+// Comparing the full prompt buffer (via SamePromptBuffer) instead of only trimmed text
+// handles two cases at once:
+//   - Claude Code's ghost suggestion text is unchanged by C-u, so the loop stops and
+//     recognizes rendered text rather than real input.
+//   - agy's multi-line C-u can delete a blank row without changing trimmed text, which
+//     changes the raw box layout so the loop keeps clearing instead of stopping early.
+func (sc *sendContext) clearUntilEmpty(before *profile.Observation) (profile.Observation, bool, error) {
+	var previous profile.Observation
+	hasPrevious := before != nil
+	if hasPrevious {
+		previous = *before
+	}
 	for press := 0; press < maxClearPresses; press++ {
 		for _, key := range sc.prof.ClearInputKeys() {
 			if err := tmux.SendKey(sc.opts.Target, key); err != nil {
-				return "", false, fmt.Errorf("clear input: %w", err)
+				return profile.Observation{}, false, fmt.Errorf("clear input: %w", err)
 			}
 		}
 		time.Sleep(clearSettleDelay)
-		capture, err := sc.captureFunc()
+		capture, err := sc.capture()
 		if err != nil {
-			return "", false, fmt.Errorf("verify cleared: %w", err)
+			return profile.Observation{}, false, fmt.Errorf("verify cleared: %w", err)
 		}
-		remaining := sc.prof.ParsePromptContent(capture)
-		if remaining == "" || (previous != "" && remaining == previous) {
-			return remaining, true, nil
+		current, _ := sc.prof.Observe(capture)
+		if current.Prompt == "" || (hasPrevious && current.SamePromptBuffer(previous)) {
+			return current, true, nil
 		}
-		previous = remaining
+		previous = current
+		hasPrevious = true
 	}
 	return previous, false, nil
 }
 
-// clearInput empties the prompt so the message can be typed into a clean buffer, and
-// decides whether the text it displaced is worth putting back.
-//
-// Not everything rendered in the prompt area is in the prompt buffer. Claude Code draws a
-// suggested next message there when the buffer is empty, and a capture cannot tell that
-// apart from something the user typed — same position, same styling. Restoring it would
-// type Claude's own suggestion into the user's input box, where it compounds: the next
-// send saves it again, now as real text.
-//
-// Clearing settles it empirically: text that is unchanged by the first clear was never in
-// the buffer to begin with. The comparison is against what was saved, not against empty —
-// Claude Code draws a fresh suggestion as soon as the buffer empties, so "the prompt is
-// non-empty afterwards" would throw away perfectly real text the user had typed.
+// clearInput empties the prompt so the message enters a clean buffer, and drops
+// SavedPrompt when clearing proves the text was a TUI ghost suggestion rather than input.
 func (sc *sendContext) clearInput() error {
 	if sc.result.SavedPrompt == "" {
 		return nil
 	}
 	logVerbose(sc.opts.Verbose, "clearing input")
-	remaining, cleared, err := sc.clearUntilEmpty(sc.result.SavedPrompt)
+	before := sc.savedObs
+	if before.Prompt == "" {
+		before.Prompt = sc.result.SavedPrompt
+	}
+	remaining, cleared, err := sc.clearUntilEmpty(&before)
 	if err != nil {
 		return err
 	}
-	if remaining == sc.result.SavedPrompt {
+	if remaining.SamePromptBuffer(before) {
 		logVerbose(sc.opts.Verbose,
 			"prompt still shows %q after clearing — rendered text, not input; will not restore",
-			format.Truncate(remaining, 50))
+			format.Truncate(remaining.Prompt, 50))
 		sc.result.SavedPrompt = ""
 		return nil
 	}
 	if !cleared {
 		return fmt.Errorf("prompt still not empty after %d clears (shows %q)",
-			maxClearPresses, format.Truncate(remaining, 50))
+			maxClearPresses, format.Truncate(remaining.Prompt, 50))
 	}
 	return nil
 }
 
-const pasteThreshold = 500
+// writeText delivers text to the target pane using the delivery mode chosen by the
+// target's TUI profile. Both typeMessage and restorePrompt use this single path so
+// multi-line and long drafts follow the same quoting/pasting rules as new messages.
+func (sc *sendContext) writeText(text string) error {
+	switch sc.prof.InputMode(text) {
+	case profile.InputBracketedPaste:
+		logVerbose(sc.opts.Verbose, "injecting via bracketed paste (%d chars)", len(text))
+		return tmux.BracketedPasteToPane(sc.opts.Target, text)
+	case profile.InputPaste:
+		logVerbose(sc.opts.Verbose, "injecting via paste buffer (%d chars)", len(text))
+		return tmux.PasteToPane(sc.opts.Target, text)
+	default:
+		logVerbose(sc.opts.Verbose, "injecting via keystrokes (%d chars)", len(text))
+		return tmux.SendKeys(sc.opts.Target, text, true)
+	}
+}
 
 func (sc *sendContext) typeMessage() error {
-	msg := sc.result.MessageSent
-	logVerbose(sc.opts.Verbose, "injecting message (%d chars)", len(msg))
-	if len(msg) > pasteThreshold {
-		logVerbose(sc.opts.Verbose, "using paste buffer (message exceeds %d chars)", pasteThreshold)
-		sc.usedPaste = true
-		return tmux.PasteToPane(sc.opts.Target, msg)
-	}
-	return tmux.SendKeys(sc.opts.Target, msg, true)
+	return sc.writeText(sc.result.MessageSent)
 }
 
 func (sc *sendContext) verifyAndSubmit() error {
@@ -576,13 +591,7 @@ func (sc *sendContext) verifyAndSubmit() error {
 	time.Sleep(200 * time.Millisecond)
 
 	logVerbose(sc.opts.Verbose, "verifying delivery")
-	var delivered bool
-	var err error
-	if sc.usedPaste {
-		delivered, err = VerifyPasteDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
-	} else {
-		delivered, err = VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
-	}
+	delivered, err := VerifyDelivered(sc.captureFunc, sc.result.MessageSent, sc.prof)
 	if err != nil {
 		return fmt.Errorf("verify delivery: %w", err)
 	}
@@ -592,61 +601,42 @@ func (sc *sendContext) verifyAndSubmit() error {
 	return nil
 }
 
-// Attempts × interval is how long a typed message gets to show up in the prompt before the
-// send is called failed. Variables, not constants, so tests can shrink the wait.
-//
-// Five seconds for keystrokes, up from one. A pane whose turn has just ended is still
-// drawing that turn's last message and running its Stop hooks, and on 2026-09-02 a session
-// 471 messages deep took longer than a second to repaint — the keystrokes had landed, the
-// capture had not caught up, and the send abandoned a message that was right there.
+// Attempts × interval is how long an injected message gets to appear in the prompt
+// before the send is called failed. Variables, not constants, so tests can shrink it.
+// Five seconds covers both repaint lag after a finished turn and async paste arrival.
 var (
 	bufferVerifyAttempts = 25
 	bufferVerifyInterval = 200 * time.Millisecond
-	pasteVerifyAttempts  = 15
-	pasteVerifyInterval  = 300 * time.Millisecond
 )
 
-// errNotInBuffer is the buffer-verify failure: the message was typed but never showed up in
-// the prompt, so nothing has been submitted. The one failure injectAndVerify types again.
+// errNotInBuffer is the buffer-verify failure: the message was injected but never showed
+// up in the prompt, so nothing has been submitted. The one failure injectAndVerify retries.
 var errNotInBuffer = errors.New("message not found in prompt buffer after injection")
 
 func (sc *sendContext) waitForBufferVerification() error {
-	attempts := bufferVerifyAttempts
-	interval := bufferVerifyInterval
-	if sc.usedPaste {
-		attempts = pasteVerifyAttempts
-		interval = pasteVerifyInterval
-	}
-
-	for attempt := 0; attempt < attempts; attempt++ {
+	for attempt := 0; attempt < bufferVerifyAttempts; attempt++ {
 		if attempt > 0 {
-			time.Sleep(interval)
+			time.Sleep(bufferVerifyInterval)
 		}
-		var found bool
-		var err error
-		if sc.usedPaste {
-			found, err = VerifyPasteInBuffer(sc.captureFunc, sc.result.MessageSent, sc.prof)
-		} else {
-			found, err = VerifyInBuffer(sc.captureFunc, sc.opts.Message, sc.prof)
-		}
+		found, err := VerifyInBuffer(sc.captureFunc, sc.result.MessageSent, sc.prof)
 		if err != nil {
 			return fmt.Errorf("verify buffer: %w", err)
 		}
 		if found {
 			return nil
 		}
-		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, attempts)
+		logVerbose(sc.opts.Verbose, "message not yet visible (attempt %d/%d)", attempt+1, bufferVerifyAttempts)
 	}
 	return errNotInBuffer
 }
 
-// restorePrompt re-types the saved prompt content if any was captured.
+// restorePrompt puts back any saved prompt content using the profile's input mode.
 func (sc *sendContext) restorePrompt() error {
 	if sc.result.SavedPrompt == "" {
 		return nil
 	}
 	logVerbose(sc.opts.Verbose, "restoring saved prompt content")
-	if err := tmux.SendKeys(sc.opts.Target, sc.result.SavedPrompt, true); err != nil {
+	if err := sc.writeText(sc.result.SavedPrompt); err != nil {
 		return fmt.Errorf("restore prompt: %w", err)
 	}
 	sc.result.RestoredPrompt = true

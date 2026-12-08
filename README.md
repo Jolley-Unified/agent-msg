@@ -209,9 +209,9 @@ agent-msg uses a profile system to support different TUI applications:
 
 | Profile | Status | Detection |
 |---------|--------|-----------|
-| Claude Code | Full support | Usage stats line, ❯ prompt, ⏵ permissions |
-| Codex | Stub (detection only) | Not yet implemented |
-| Gemini | Not yet | — |
+| Claude Code | Full support | Bottom chrome (`5h:...`, `⏵`, or Claude modal footer), `❯` prompt |
+| Antigravity CLI (`agy`) | Full support | Fenced `>` prompt box, agy dialog footers, column-0 spinner/tip, startup splash |
+| Codex | Stub | Not yet implemented |
 
 ### Adding a profile
 
@@ -220,9 +220,8 @@ Implement the `TUIProfile` interface in `internal/profile/`:
 ```go
 type TUIProfile interface {
     Name() string
-    DetectTUI(captureOutput string) bool
-    DetectState(captureOutput string) State
-    ParsePromptContent(captureOutput string) string
+    Observe(captureOutput string) (Observation, bool)
+    InputMode(text string) InputMode
     ClearInputKeys() []string
     SubmitKeys() []string
 }

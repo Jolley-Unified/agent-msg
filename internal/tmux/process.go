@@ -14,8 +14,11 @@ type process struct {
 	command string
 }
 
-func (p process) isClaude() bool {
-	return filepath.Base(p.command) == "claude"
+// isAgent reports whether this process is an interactive agent CLI that may spawn
+// headless child agent runs without a pane of their own.
+func (p process) isAgent() bool {
+	base := filepath.Base(p.command)
+	return base == "claude" || base == "agy"
 }
 
 // readProcesses is a variable so tests can hand PaneForPID a process table.

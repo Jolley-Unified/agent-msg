@@ -138,3 +138,47 @@ func TestParsePaneListEmpty(t *testing.T) {
 		t.Errorf("expected empty, got %d panes", len(panes))
 	}
 }
+
+func TestPasteToPaneOmitsBracketFlag(t *testing.T) {
+	mock := &MockExecutor{}
+	useMock(t, mock)
+
+	if err := PasteToPane("test:0.0", "line1\nline2"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(mock.Calls) != 2 {
+		t.Fatalf("expected 2 tmux calls, got %d", len(mock.Calls))
+	}
+	pasteArgs := mock.Calls[1]
+	want := []string{"paste-buffer", "-b", "agent-msg", "-t", "test:0.0", "-d"}
+	if len(pasteArgs) != len(want) {
+		t.Fatalf("paste args = %v, want %v", pasteArgs, want)
+	}
+	for i := range want {
+		if pasteArgs[i] != want[i] {
+			t.Errorf("arg[%d] = %q, want %q", i, pasteArgs[i], want[i])
+		}
+	}
+}
+
+func TestBracketedPasteToPanePassesBracketFlag(t *testing.T) {
+	mock := &MockExecutor{}
+	useMock(t, mock)
+
+	if err := BracketedPasteToPane("test:0.0", "line1\nline2"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(mock.Calls) != 2 {
+		t.Fatalf("expected 2 tmux calls, got %d", len(mock.Calls))
+	}
+	pasteArgs := mock.Calls[1]
+	want := []string{"paste-buffer", "-b", "agent-msg", "-t", "test:0.0", "-d", "-p"}
+	if len(pasteArgs) != len(want) {
+		t.Fatalf("paste args = %v, want %v", pasteArgs, want)
+	}
+	for i := range want {
+		if pasteArgs[i] != want[i] {
+			t.Errorf("arg[%d] = %q, want %q", i, pasteArgs[i], want[i])
+		}
+	}
+}

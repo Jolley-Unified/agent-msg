@@ -45,10 +45,10 @@ Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel`
 //
 // If this test ever fails, prefix+e has started silently answering dialogs.
 func TestAskUserQuestionPickerIsRefusedForInjection(t *testing.T) {
-	state := cc.DetectState(askUserQuestionPane)
-	if state.AcceptsInput() {
-		t.Fatalf("DetectState() = %s, which accepts injected input; "+
-			"typing into this dialog would answer it", state)
+	obs, _ := cc.Observe(askUserQuestionPane)
+	if obs.State.AcceptsInput() {
+		t.Fatalf("Observe.State = %s, which accepts injected input; "+
+			"typing into this dialog would answer it", obs.State)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestAskUserQuestionPickerIsRefusedForInjection(t *testing.T) {
 // dialog's own chrome is what keeps the pane reaching the guard that refuses it. Without
 // this, the picker reads as "not Claude Code at all" and the refusal is never consulted.
 func TestAskUserQuestionPickerIsStillRecognisedAsClaudeCode(t *testing.T) {
-	if !cc.DetectTUI(askUserQuestionPane) {
-		t.Error("DetectTUI() = false on a pane showing a question picker")
+	if _, ok := cc.Observe(askUserQuestionPane); !ok {
+		t.Error("Observe() ok = false on a pane showing a question picker")
 	}
 }

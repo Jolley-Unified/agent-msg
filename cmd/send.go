@@ -33,6 +33,12 @@ func newSendCmd() *cobra.Command {
 		Short: "Send a message to a target tmux pane",
 		Long: `Deliver a message to a TUI agent in a tmux pane.
 
+Target: run agent-msg list to find a pane, then pick one:
+  -t PANE       a pane such as work:0.1
+  --self        this session's own pane
+  --pid N       the pane running process N
+  --session-id  the pane running that Claude Code session
+
 The message is formatted with a header showing source and target. There are two
 delivery paths, chosen by --transport:
 
@@ -41,15 +47,25 @@ session's own input queue, so nothing waits on the target's state, nothing is ty
 at the pane, and text the target has half-typed is left alone. Success means the
 frame was queued, not that a reply came. This is the default where it is available.
 
-tmux — keystrokes typed into the pane, for anything the socket cannot carry: a
-non-Claude TUI, a session speaking another peer protocol, and slash commands, which
-only the pane's input layer intercepts. This path waits for the target to finish
+tmux — input delivered into the pane, for anything the socket cannot carry: agy and
+other non-Claude TUIs, sessions speaking another peer protocol, and slash commands,
+which only the pane's input layer intercepts. This path waits for the target to finish
 what it is doing (--force skips the wait, --timeout bounds it) and refuses a target
-showing a dialog — an approval prompt, a question picker, the rewind menu — even
-under --force, because typed text would be consumed as the answer.
+showing a dialog — an approval prompt, a question picker, settings/model overlays —
+even under --force, because injected text would be consumed as the answer.
 
-That last refusal is a property of typing, not a policy: the peer path delivers to a
-session sitting on a dialog, because a queued message cannot answer one.`,
+That last refusal is a property of pane injection, not a policy: the peer path delivers
+to a session sitting on a dialog, because a queued message cannot answer one.
+
+-r adds a line asking the target to reply by running agent-msg back at your pane.
+--raw sends without the routing header. Slash commands need --raw and --transport tmux.
+
+Exit codes: 0 sent. 1 error or refusal.
+
+Examples:
+  agent-msg send -t work:0.1 "The migration ran on dev."
+  agent-msg send -t work:0.1 -r "Which branch should I use?"
+  agent-msg send -t work:0.1 --raw --transport tmux "/compact"`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			msg := strings.Join(args, " ")

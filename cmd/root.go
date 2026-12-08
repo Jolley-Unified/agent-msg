@@ -19,7 +19,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:   "agent-msg",
 		Short: "Send messages between AI agent TUIs in tmux panes",
-		Long: `agent-msg injects messages into AI agent TUI input fields (Claude Code, Codex, etc.)
+		Long: `agent-msg injects messages into AI agent TUI input fields (Claude Code, agy, Codex, etc.)
 running in tmux panes. It detects pane state, handles typing conflicts,
 and verifies delivery.`,
 	}
