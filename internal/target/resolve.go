@@ -2,6 +2,7 @@ package target
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -86,6 +87,11 @@ func Resolve(req ResolveRequest) (*Resolved, error) {
 		return resolveSession(sess, req.RequirePane, paneForPID, "--session-id "+req.SessionID)
 
 	case req.Self:
+		if os.Getenv("TMUX_PANE") == "" && !req.RequirePane {
+			if sess, err := store.ForAncestor(os.Getpid()); err == nil && sess.Peerable() {
+				return &Resolved{PeerSession: sess, Label: sessionLabel(sess)}, nil
+			}
+		}
 		own, err := currentPane()
 		if err != nil {
 			return nil, fmt.Errorf("--self: %w", err)

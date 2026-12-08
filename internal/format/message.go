@@ -22,10 +22,16 @@ func formatHeader(source, target string) string {
 }
 
 // respondBlock returns the respond instructions block for a given source.
+// Sources containing whitespace (such as Claude Desktop names like "VR Panes") are
+// quoted so the reply command parses as one -t argument.
 func respondBlock(source string) string {
+	targetArg := source
+	if strings.ContainsAny(source, " \t") {
+		targetArg = fmt.Sprintf("%q", source)
+	}
 	return fmt.Sprintf(
 		"\n\n(%s has requested a response. Respond with: `agent-msg -t %s <your response>`)",
-		source, source,
+		source, targetArg,
 	)
 }
 
