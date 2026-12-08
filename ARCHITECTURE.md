@@ -19,6 +19,11 @@ internal/
     pane.go             capture-pane, send-keys, list-panes, current-pane
     target.go           Target validation and resolution
 
+  target/               Target discovery, fuzzy suggestion, and unified resolution
+    discover.go         Scan tmux panes + standalone peer sessions (Claude Desktop)
+    suggest.go          Closest-match ranking for missing targets (no top-N cap)
+    resolve.go          Resolve -t / --self / --pid / --session-id to pane or peer session
+
   profile/              TUI detection, state parsing, and input policy (pure logic)
     profile.go          TUIProfile interface, State, InputMode, Observation
     frame.go            Bottom-anchored viewport slicing and whitespace normalization

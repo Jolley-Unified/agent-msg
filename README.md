@@ -133,15 +133,23 @@ keystroke can. So a `send` at an open dialog may well exit 0 while the dialog st
 untouched, and that is correct rather than a hole. What must never happen is a keystroke,
 and neither path sends one.
 
-### List panes
+### List targets
 
 ```bash
-# Show all detected agent TUI panes
+# Show all tmux panes and standalone peer-capable sessions (such as Claude Desktop)
 agent-msg list
 
-# Include non-agent panes
-agent-msg list -v
+# Show only valid reachable agent targets (omits unknown shells)
+agent-msg list --valid
+
+# Machine-readable JSON output
+agent-msg list --valid --json
 ```
+
+When a target passed to `-t` does not exist, `agent-msg` searches all valid targets and
+prints close matches ("Did you mean: ...") ranked by substring, token overlap, and edit
+distance. Standalone Claude Desktop GUI sessions can be addressed by `pid:<N>`, `--pid`,
+`--session-id`, or their live session name (for example `-t "Orchestration"`).
 
 ## Message Format
 
