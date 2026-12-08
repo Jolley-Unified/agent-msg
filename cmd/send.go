@@ -8,15 +8,14 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/messenger"
-	"github.com/joshuajolley/agent-msg/internal/session"
-	"github.com/joshuajolley/agent-msg/internal/tmux"
+	"github.com/joshuajolley/agent-msg/internal/target"
 	"github.com/spf13/cobra"
 )
 
 func newSendCmd() *cobra.Command {
 	var (
-		target    string
-		respond   bool
+		targetFlag string
+		respond    bool
 		dryRun    bool
 		force     bool
 		self      bool
@@ -31,13 +30,14 @@ func newSendCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "send -t TARGET MESSAGE",
 		Short: "Send a message to a target tmux pane",
-		Long: `Deliver a message to a TUI agent in a tmux pane.
+		Long: `Deliver a message to a TUI agent in a tmux pane or a standalone peer-capable
+Claude session (such as Claude Desktop).
 
-Target: run agent-msg list to find a pane, then pick one:
-  -t PANE       a pane such as work:0.1
+Target: run agent-msg list --valid to find reachable targets, then pick one:
+  -t TARGET     a tmux pane (work:0.1), standalone pid (pid:27764), or live session name
   --self        this session's own pane
-  --pid N       the pane running process N
-  --session-id  the pane running that Claude Code session
+  --pid N       the pane or standalone session running process N
+  --session-id  the pane or standalone session with that Claude Code session id
 
 The message is formatted with a header showing source and target. There are two
 delivery paths, chosen by --transport:
@@ -68,6 +68,9 @@ Examples:
   agent-msg send -t work:0.1 --raw --transport tmux "/compact"`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Usage errors (bad flags or missing message) already failed before RunE.
+			// Suppress the flag table on runtime failures so errors and suggestions stay visible.
+			cmd.SilenceUsage = true
 			msg := strings.Join(args, " ")
 
 			// Detaching happens before anything else is resolved: the work belongs to
@@ -92,20 +95,27 @@ Examples:
 			if err := validTransport(transport); err != nil {
 				return err
 			}
-			if err := resolveTarget(&target, self, pid, sessionID); err != nil {
+			resolved, err := target.Resolve(target.ResolveRequest{
+				Target:    targetFlag,
+				Self:      self,
+				PID:       pid,
+				SessionID: sessionID,
+			})
+			if err != nil {
 				return err
 			}
 
 			opts := messenger.SendOptions{
-				Target:    target,
-				Message:   msg,
-				Respond:   respond,
-				DryRun:    dryRun,
-				Force:     force,
-				Raw:       raw,
-				Timeout:   time.Duration(timeout) * time.Second,
-				Verbose:   verbose,
-				Transport: messenger.Transport(transport),
+				Target:      resolved.Label,
+				Message:     msg,
+				Respond:     respond,
+				DryRun:      dryRun,
+				Force:       force,
+				Raw:         raw,
+				Timeout:     time.Duration(timeout) * time.Second,
+				Verbose:     verbose,
+				Transport:   messenger.Transport(transport),
+				PeerSession: resolved.PeerSession,
 			}
 
 			result, err := messenger.Send(opts)
@@ -133,7 +143,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().StringVarP(&target, "target", "t", "", "target tmux pane (e.g., session:0.0)")
+	cmd.Flags().StringVarP(&targetFlag, "target", "t", "", "target tmux pane, pid:<N>, or live session name")
 	cmd.Flags().BoolVar(&self, "self", false, "target this pane (the caller's own session)")
 	cmd.Flags().IntVar(&pid, "pid", 0, "target the pane running this process id")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "target the pane running this Claude Code session id")
@@ -161,49 +171,13 @@ func validTransport(name string) error {
 	return fmt.Errorf("unknown transport %q: want auto, peer, or tmux", name)
 }
 
-// resolveTarget settles which pane to write to from the three ways of naming one.
-//
-// --self exists for callers that are the target: an agent messaging itself, or a hook
-// running as a child of the session it belongs to. --pid covers callers that hold a
-// Claude Code pid — from the session registry — but don't know where it is displayed.
-// --session-id covers the hooks, which are handed a session id and should not have to
-// reason about pids at all: the pid↔session join already exists here, so doing it in
-// shell was duplicating a lookup the binary can do properly.
-// Mutual exclusion is enforced by cobra at flag-parse time; this only has to turn
-// whichever one was given into a pane address.
-func resolveTarget(target *string, self bool, pid int, sessionID string) error {
-	switch {
-	case sessionID != "":
-		sess, err := session.NewStore("").BySessionID(sessionID)
-		if err != nil {
-			return fmt.Errorf("--session-id %s: %w", sessionID, err)
-		}
-		pane, err := tmux.PaneForPID(sess.PID)
-		if err != nil {
-			return fmt.Errorf("--session-id %s: %w", sessionID, err)
-		}
-		*target = pane
-	case self:
-		own, err := tmux.CurrentPane()
-		if err != nil {
-			return fmt.Errorf("--self: %w", err)
-		}
-		*target = own
-	case pid != 0:
-		pane, err := tmux.PaneForPID(pid)
-		if err != nil {
-			return fmt.Errorf("--pid: %w", err)
-		}
-		*target = pane
-	case *target == "":
-		return fmt.Errorf("a target is required: pass --target, --self, or --pid")
-	}
-	return nil
-}
-
 func printDryRun(result *messenger.SendResult, opts messenger.SendOptions) {
 	fmt.Println("=== DRY RUN ===")
-	fmt.Printf("target:  %s\n", opts.Target)
+	if opts.PeerSession != nil && opts.PeerSession.Name != "" {
+		fmt.Printf("target:  %s (pid:%d)\n", opts.Target, opts.PeerSession.PID)
+	} else {
+		fmt.Printf("target:  %s\n", opts.Target)
+	}
 	fmt.Printf("via:     %s\n", result.Transport)
 	// The peer path never detects the TUI or reads the pane, so both are blank there —
 	// blank fields with no transport line read as a failed detection.

@@ -1,88 +1,84 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"text/tabwriter"
 
-	"github.com/joshuajolley/agent-msg/internal/format"
-	"github.com/joshuajolley/agent-msg/internal/profile"
-	"github.com/joshuajolley/agent-msg/internal/session"
-	"github.com/joshuajolley/agent-msg/internal/tmux"
+	"github.com/joshuajolley/agent-msg/internal/target"
 	"github.com/spf13/cobra"
 )
 
 func newListCmd() *cobra.Command {
-	return &cobra.Command{
+	var (
+		validOnly bool
+		asJSON    bool
+	)
+
+	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List tmux panes with detected TUI agents",
-		Long: `Scans all tmux panes, detects running AI agent TUIs, and displays their state.
+		Short: "List tmux panes and standalone agent sessions",
+		Long: `Scans all tmux panes and live standalone peer-capable Claude sessions (such as
+Claude Desktop) and displays their state.
 
 SESSION is what Claude Code reports about itself and is authoritative for whether the
 agent is working. PANE is what the terminal shows, which covers non-Claude TUIs (such as
 agy) and catches modal dialogs the session registry reports as idle.
 
-Use an ADDRESS value as the -t argument to agent-msg send (see agent-msg send --help).
+Pass --valid to show only reachable agent targets (omitting unknown shells). Pass --json
+for machine-readable output.
 
-Example:
+Use an ADDRESS value (or a standalone session's name) as the -t argument to agent-msg send.
+
+Examples:
+  agent-msg list --valid
+  agent-msg list --valid --json
   agent-msg send -t work:0.1 "Migration ran on dev."`,
-		RunE: runList,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			return runList(validOnly, asJSON)
+		},
 	}
+
+	cmd.Flags().BoolVar(&validOnly, "valid", false, "show only valid reachable agent targets (omit unknown shells)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "emit targets as JSON")
+	return cmd
 }
 
-func runList(cmd *cobra.Command, args []string) error {
-	panes, err := tmux.ListPanes()
-	if err != nil {
-		return fmt.Errorf("listing panes: %w", err)
+func runList(validOnly, asJSON bool) error {
+	disc := target.Discover(target.DiscoverOptions{
+		OnCaptureErr: func(address string, err error) {
+			if verbose {
+				fmt.Fprintf(os.Stderr, "warning: could not capture pane %s: %v\n", address, err)
+			}
+		},
+	})
+	if disc.TmuxErr != nil && len(disc.Targets) == 0 {
+		return fmt.Errorf("listing panes: %w", disc.TmuxErr)
 	}
 
-	registry := profile.NewRegistry()
-
-	// Resolved in one pass rather than per pane: a per-pane lookup re-reads the whole
-	// process table for every pane that isn't directly a session owner, which on a busy
-	// machine is most of them.
-	pids := make([]int, 0, len(panes))
-	for _, pane := range panes {
-		if pid, err := strconv.Atoi(pane.PID); err == nil {
-			pids = append(pids, pid)
-		}
+	targets := disc.Targets
+	if validOnly {
+		targets = target.ValidOnly(targets)
 	}
-	sessions := session.NewStore("").Index(pids)
+
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(targets)
+	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	defer func() { _ = w.Flush() }()
 	_, _ = fmt.Fprintln(w, "ADDRESS\tTUI\tSESSION\tPANE\tPROMPT")
-
-	for _, pane := range panes {
-		content, err := tmux.CapturePaneContent(pane.Address)
-		if err != nil {
-			if verbose {
-				fmt.Fprintf(os.Stderr, "warning: could not capture pane %s: %v\n", pane.Address, err)
-			}
-			continue
-		}
-
-		detected, obs := registry.Detect(content)
-		if detected == nil {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", pane.Address, "unknown", "-", "-", "-")
-			continue
-		}
-
-		sessionState := "-"
-		if pid, err := strconv.Atoi(pane.PID); err == nil {
-			if sess, ok := sessions[pid]; ok {
-				sessionState = sess.Describe()
-			}
-		}
-
+	for _, t := range targets {
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
-			pane.Address,
-			detected.Name(),
-			sessionState,
-			obs.State,
-			format.Truncate(obs.Prompt, 40))
+			t.Address,
+			t.TUI,
+			t.Session,
+			t.Pane,
+			t.Prompt)
 	}
-
 	return nil
 }

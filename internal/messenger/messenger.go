@@ -44,6 +44,11 @@ type SendOptions struct {
 
 	// Transport selects delivery: TransportAuto, TransportPeer, or TransportTmux.
 	Transport Transport
+
+	// PeerSession targets a standalone peer-capable session with no tmux pane
+	// (such as a Claude Desktop GUI session). When set, delivery uses the peer
+	// socket directly and never falls back to tmux.
+	PeerSession *session.Session
 }
 
 // Transport names how a message reaches the target.
@@ -184,6 +189,12 @@ func Send(opts SendOptions) (result *SendResult, err error) {
 // Runs before TUI detection so the peer path can skip detection entirely: identifying the
 // TUI means capturing and parsing a frame, and the socket does not care what is rendered.
 func (sc *sendContext) resolvePane() error {
+	if sc.opts.PeerSession != nil {
+		sc.sessionPID = sc.opts.PeerSession.PID
+		sc.sessionID = sc.opts.PeerSession.SessionID
+		logVerbose(sc.opts.Verbose, "targeting peer-only session pid %d (%s)", sc.sessionPID, sc.opts.Target)
+		return nil
+	}
 	logVerbose(sc.opts.Verbose, "resolving target %s", sc.opts.Target)
 	if err := tmux.ValidateTarget(sc.opts.Target); err != nil {
 		return err

@@ -6,13 +6,14 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/answerer"
+	"github.com/joshuajolley/agent-msg/internal/target"
 	"github.com/spf13/cobra"
 )
 
 func newAnswerCmd() *cobra.Command {
 	var (
-		target    string
-		note      string
+		targetFlag string
+		note       string
 		dryRun    bool
 		self      bool
 		pid       int
@@ -56,12 +57,19 @@ is the safety property — typed text at a dialog does not cancel it, it answers
 only this verb is allowed to answer one.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := resolveTarget(&target, self, pid, sessionID); err != nil {
+			resolved, err := target.Resolve(target.ResolveRequest{
+				Target:      targetFlag,
+				Self:        self,
+				PID:         pid,
+				SessionID:   sessionID,
+				RequirePane: true,
+			})
+			if err != nil {
 				return err
 			}
 
 			opts := answerer.Options{
-				Target:  target,
+				Target:  resolved.Pane,
 				Option:  strings.Join(args, " "),
 				Note:    note,
 				DryRun:  dryRun,
@@ -86,7 +94,7 @@ only this verb is allowed to answer one.`,
 	// what would make it succeed. Usage still prints for an actual usage error.
 	cmd.SilenceUsage = true
 
-	cmd.Flags().StringVarP(&target, "target", "t", "", "target tmux pane (e.g., session:0.0)")
+	cmd.Flags().StringVarP(&targetFlag, "target", "t", "", "target tmux pane (e.g., session:0.0)")
 	cmd.Flags().BoolVar(&self, "self", false, "target this pane (the caller's own session)")
 	cmd.Flags().IntVar(&pid, "pid", 0, "target the pane running this process id")
 	cmd.Flags().StringVar(&sessionID, "session-id", "", "target the pane running this Claude Code session id")

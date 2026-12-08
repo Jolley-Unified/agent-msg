@@ -1,12 +1,15 @@
 package messenger
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/session"
 )
@@ -104,5 +107,86 @@ func TestTrySendPeerFallsBackWhenSocketIsDead(t *testing.T) {
 	}
 	if sc.result.Transport != "" {
 		t.Fatalf("a failed peer attempt must not claim the transport, got %q", sc.result.Transport)
+	}
+}
+
+// Standalone peer-only sessions (such as Claude Desktop GUI sessions) have no tmux pane,
+// so Send delivers directly over the Unix socket and never falls back to tmux.
+func TestSendPeerOnlySessionDeliversOverSocket(t *testing.T) {
+	// macOS caps Unix socket paths at 104 bytes; t.TempDir() under /var/folders exceeds it.
+	dir, err := os.MkdirTemp("/tmp", "am-peer")
+	if err != nil {
+		t.Fatalf("mkdirtemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	received := make(chan string, 1)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		received <- line
+	}()
+
+	t.Setenv("AGENT_MSG_EVENT_LOG", filepath.Join(t.TempDir(), "events.jsonl"))
+	res, err := Send(SendOptions{
+		Target:    "Orchestration",
+		Message:   "hello desktop",
+		Raw:       true,
+		Timeout:   5 * time.Second,
+		Transport: TransportAuto,
+		PeerSession: &session.Session{
+			PID:                 os.Getpid(),
+			SessionID:           "desktop-uuid",
+			Name:                "Orchestration",
+			Entrypoint:          "claude-desktop",
+			Status:              session.StatusIdle,
+			PeerProtocol:        1,
+			MessagingSocketPath: sockPath,
+		},
+	})
+	if err != nil {
+		t.Fatalf("Send to peer-only session failed: %v", err)
+	}
+	if res.Transport != TransportPeer {
+		t.Errorf("Transport = %q, want %q", res.Transport, TransportPeer)
+	}
+	select {
+	case frame := <-received:
+		if !strings.Contains(frame, "hello desktop") {
+			t.Errorf("socket received %q, want message body", frame)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for peer frame on socket")
+	}
+}
+
+func TestPeerOnlySessionRefusesTmuxTransportAndSlashCommands(t *testing.T) {
+	desktop := &session.Session{
+		PID:                 os.Getpid(),
+		Status:              session.StatusIdle,
+		PeerProtocol:        1,
+		MessagingSocketPath: "/tmp/nonexistent-desktop.sock",
+	}
+
+	for _, opts := range []SendOptions{
+		{Target: "Orchestration", Message: "hi", Transport: TransportTmux, PeerSession: desktop},
+		{Target: "Orchestration", Message: "/compact", Transport: TransportAuto, PeerSession: desktop},
+		{Target: "Orchestration", Message: "hi", Transport: TransportAuto, PeerSession: desktop},
+	} {
+		sc := &sendContext{opts: opts, result: &SendResult{}}
+		done, err := sc.trySendPeer()
+		if !done || err == nil {
+			t.Errorf("opts=%+v: got done=%v err=%v, want settled error without tmux fallback", opts, done, err)
+		}
 	}
 }

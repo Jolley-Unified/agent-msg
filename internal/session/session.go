@@ -105,8 +105,12 @@ type Store struct {
 	alive func(pid int) bool
 }
 
-// DefaultDir returns Claude Code's registry directory.
+// DefaultDir returns Claude Code's session registry directory, honoring
+// CLAUDE_CONFIG_DIR when set.
 func DefaultDir() string {
+	if cfg := os.Getenv("CLAUDE_CONFIG_DIR"); cfg != "" {
+		return filepath.Join(cfg, "sessions")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ".claude/sessions"

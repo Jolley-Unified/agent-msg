@@ -17,6 +17,9 @@ const fromName = "agent-msg"
 func (sc *sendContext) trySendPeer() (bool, error) {
 	sess, reason := sc.peerTarget()
 	if reason != "" {
+		if sc.opts.PeerSession != nil {
+			return true, refusedf("target %s has no tmux pane (%s)", sc.opts.Target, reason)
+		}
 		if sc.opts.Transport == TransportPeer {
 			return true, refusedf("peer transport unavailable: %s", reason)
 		}
@@ -35,7 +38,7 @@ func (sc *sendContext) trySendPeer() (bool, error) {
 	// two senders would interleave in; a queued frame has no such buffer, and the queue
 	// is what makes the target's state irrelevant.
 	if err := peer.Send(sess.MessagingSocketPath, fromName, sc.result.MessageSent); err != nil {
-		if sc.opts.Transport == TransportPeer {
+		if sc.opts.PeerSession != nil || sc.opts.Transport == TransportPeer {
 			return true, err
 		}
 		logVerbose(sc.opts.Verbose, "peer send failed (%v), using tmux", err)
@@ -58,7 +61,10 @@ func (sc *sendContext) peerTarget() (*session.Session, string) {
 	if strings.HasPrefix(strings.TrimSpace(sc.opts.Message), "/") {
 		return nil, "slash command"
 	}
-	sess := sc.lookupSession()
+	sess := sc.opts.PeerSession
+	if sess == nil {
+		sess = sc.lookupSession()
+	}
 	if sess == nil {
 		return nil, "no session registry entry"
 	}
