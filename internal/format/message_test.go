@@ -120,6 +120,10 @@ func TestRespondBlock(t *testing.T) {
 			source: "agent-one",
 			want:   "\n\n(agent-one has requested a response. Respond with: `agent-msg -t agent-one <your response>`)",
 		},
+		{
+			source: "VR Panes",
+			want:   "\n\n(VR Panes has requested a response. Respond with: `agent-msg -t \"VR Panes\" <your response>`)",
+		},
 	}
 
 	for _, tc := range tests {

@@ -278,3 +278,30 @@ func TestProcessAliveOnSelf(t *testing.T) {
 		t.Error("Alive accepted a negative pid")
 	}
 }
+
+func TestForAncestorFindsEnclosingSession(t *testing.T) {
+	store, dir := newTestStore(t, map[int]bool{27764: true})
+	writeSession(t, dir, "27764.json", `{"pid":27764,"sessionId":"s-orch","entrypoint":"claude-desktop","name":"Orchestration","status":"idle","peerProtocol":1,"messagingSocketPath":"/tmp/27764.sock"}`)
+
+	orig := readProcessLinks
+	readProcessLinks = func() (map[int][]int, map[int]int, error) {
+		return nil, map[int]int{
+			90002: 90001, // agent-msg -> bash
+			90001: 27764, // bash -> claude-desktop session
+			27764: 1,
+		}, nil
+	}
+	t.Cleanup(func() { readProcessLinks = orig })
+
+	sess, err := store.ForAncestor(90002)
+	if err != nil {
+		t.Fatalf("ForAncestor(90002): %v", err)
+	}
+	if sess.PID != 27764 || sess.Name != "Orchestration" {
+		t.Errorf("got pid=%d name=%q, want 27764 Orchestration", sess.PID, sess.Name)
+	}
+
+	if _, err := store.ForAncestor(77777); !errors.Is(err, ErrNoSession) {
+		t.Errorf("ForAncestor(77777) = %v, want ErrNoSession", err)
+	}
+}

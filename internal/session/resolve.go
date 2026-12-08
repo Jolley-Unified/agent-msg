@@ -11,6 +11,10 @@ import (
 // process itself or one shell level down; the extra levels are slack for wrappers.
 const maxWalkDepth = 4
 
+// maxAncestorDepth bounds the upward walk from a child process (such as agent-msg
+// spawned by Claude Desktop's bash tool) to its enclosing Claude session.
+const maxAncestorDepth = 8
+
 // ForProcess returns the session belonging to pid, or to one of its descendants.
 //
 // When claude is the pane's own process — the common case, since tmux reports the
@@ -27,12 +31,39 @@ func (s *Store) ForProcess(pid int) (*Session, error) {
 		return nil, err
 	}
 
-	children, err := childMap()
+	children, _, err := readProcessLinks()
 	if err != nil {
 		return nil, ErrNoSession
 	}
 	if sess := s.searchDescendants(pid, children); sess != nil {
 		return sess, nil
+	}
+	return nil, ErrNoSession
+}
+
+// ForAncestor returns the live session owning pid or its nearest ancestor process.
+//
+// Used when agent-msg runs outside tmux (such as inside Claude Desktop's bash tool) so
+// sender identity resolves to the enclosing Claude session instead of borrowing the
+// focused tmux pane.
+func (s *Store) ForAncestor(pid int) (*Session, error) {
+	if sess, err := s.ByPID(pid); err == nil {
+		return sess, nil
+	}
+	_, parents, err := readProcessLinks()
+	if err != nil {
+		return nil, ErrNoSession
+	}
+	curr := pid
+	for step := 0; step < maxAncestorDepth; step++ {
+		parent, ok := parents[curr]
+		if !ok || parent <= 1 || parent == curr {
+			break
+		}
+		if sess, err := s.ByPID(parent); err == nil {
+			return sess, nil
+		}
+		curr = parent
 	}
 	return nil, ErrNoSession
 }
@@ -83,7 +114,7 @@ func (s *Store) Index(pids []int) map[int]*Session {
 		return found
 	}
 
-	children, err := childMap()
+	children, _, err := readProcessLinks()
 	if err != nil {
 		return found
 	}
@@ -111,16 +142,15 @@ func (s *Store) searchDescendants(pid int, children map[int][]int) *Session {
 	return nil
 }
 
-// childMap returns a parent-pid to child-pids index of the current process table.
-//
-// One ps invocation builds the whole index, so a descendant walk costs a single
-// subprocess no matter how many pids it visits.
-func childMap() (map[int][]int, error) {
+// readProcessLinks builds both parent->children and child->parent maps from one ps
+// invocation. Overridable in tests.
+var readProcessLinks = func() (map[int][]int, map[int]int, error) {
 	out, err := exec.Command("ps", "-Ao", "pid=,ppid=").Output()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	children := make(map[int][]int)
+	parents := make(map[int]int)
 	scanner := bufio.NewScanner(strings.NewReader(string(out)))
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
@@ -133,6 +163,7 @@ func childMap() (map[int][]int, error) {
 			continue
 		}
 		children[ppid] = append(children[ppid], pid)
+		parents[pid] = ppid
 	}
-	return children, scanner.Err()
+	return children, parents, scanner.Err()
 }

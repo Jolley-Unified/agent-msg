@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/joshuajolley/agent-msg/internal/session"
+	"github.com/joshuajolley/agent-msg/internal/tmux"
 )
 
 // writeRegistry plants a registry entry for this process, which is by definition alive.
@@ -188,5 +189,40 @@ func TestPeerOnlySessionRefusesTmuxTransportAndSlashCommands(t *testing.T) {
 		if !done || err == nil {
 			t.Errorf("opts=%+v: got done=%v err=%v, want settled error without tmux fallback", opts, done, err)
 		}
+	}
+}
+
+// Outside tmux ($TMUX_PANE and $TMUX unset), resolveSender must identify an enclosing
+// Claude session (such as Claude Desktop) and must never ask tmux for the focused pane.
+func TestResolveSenderOutsideTmuxPrefersAncestorSessionAndNeverBorrowsFocusedPane(t *testing.T) {
+	t.Setenv("TMUX_PANE", "")
+	t.Setenv("TMUX", "")
+
+	exec := &recordingExecutor{}
+	prev := tmux.DefaultExecutor
+	tmux.DefaultExecutor = exec
+	t.Cleanup(func() { tmux.DefaultExecutor = prev })
+
+	store := writeRegistry(t, map[string]any{
+		"name":       "Orchestration",
+		"entrypoint": "claude-desktop",
+		"status":     "idle",
+	})
+	sc := &sendContext{sessions: store}
+	if got := sc.resolveSender(); got != "Orchestration" {
+		t.Errorf("resolveSender() = %q, want %q", got, "Orchestration")
+	}
+	if len(exec.calls) != 0 {
+		t.Errorf("expected zero tmux calls outside tmux, got %v", exec.calls)
+	}
+
+	// With no enclosing Claude session and no tmux env, fall back to "unknown" rather
+	// than asking tmux for whichever pane happens to be focused.
+	scEmpty := &sendContext{sessions: session.NewStore(t.TempDir())}
+	if got := scEmpty.resolveSender(); got != "unknown" {
+		t.Errorf("resolveSender() with no session = %q, want %q", got, "unknown")
+	}
+	if len(exec.calls) != 0 {
+		t.Errorf("expected zero tmux calls when outside tmux, got %v", exec.calls)
 	}
 }

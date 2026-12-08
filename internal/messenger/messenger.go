@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -432,11 +433,35 @@ func (sc *sendContext) formatMessage() {
 		sc.result.MessageSent = sc.opts.Message
 		return
 	}
-	source, err := tmux.CurrentPane()
-	if err != nil {
-		source = "unknown"
-	}
+	source := sc.resolveSender()
 	sc.result.MessageSent = format.FormatMessage(source, sc.opts.Target, sc.opts.Message, sc.opts.Respond)
+}
+
+// resolveSender identifies who is sending this message.
+//
+// Inside tmux ($TMUX_PANE set), it resolves that exact pane. Outside tmux (such as
+// Claude Desktop's bash tool), it walks up the process tree to the enclosing Claude
+// session instead of asking tmux for whatever pane happens to have focus.
+func (sc *sendContext) resolveSender() string {
+	if os.Getenv("TMUX_PANE") != "" {
+		if pane, err := tmux.CurrentPane(); err == nil {
+			return pane
+		}
+	}
+	if sc.sessions != nil {
+		if sess, err := sc.sessions.ForAncestor(os.Getpid()); err == nil {
+			if sess.Name != "" {
+				return sess.Name
+			}
+			return fmt.Sprintf("pid:%d", sess.PID)
+		}
+	}
+	if os.Getenv("TMUX") != "" {
+		if pane, err := tmux.CurrentPane(); err == nil {
+			return pane
+		}
+	}
+	return "unknown"
 }
 
 // injectAttempts is how many times a message is typed before the send is called failed.
