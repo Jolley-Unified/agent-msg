@@ -23,6 +23,8 @@ var (
 	// from closing the prompt box early.
 	agyRulePattern = regexp.MustCompile(`^─{20,}$`)
 
+	agyTimerPattern = regexp.MustCompile(`^\s*● \[\d\d:\d\d:\d\d\] (?:\d+[hms] )+timers? running\s*$`)
+
 	// agyPromptPattern matches agy's plain ASCII '>' prompt marker.
 	agyPromptPattern = regexp.MustCompile(`^>(\s|$)`)
 
@@ -245,8 +247,12 @@ func findAgyPromptBoxAtBottom(lines []string) (agyPromptBox, bool) {
 	if !ok {
 		return agyPromptBox{}, false
 	}
-	below := countNonEmpty(lines[box.bottomRule+1:])
-	if below > agyStatuslineMaxRows {
+	below := lines[box.bottomRule+1:]
+	// A running timer adds a separate strip between the prompt and the status line.
+	if len(below) >= 2 && agyTimerPattern.MatchString(below[0]) && isAgyRule(below[1]) {
+		below = below[2:]
+	}
+	if countNonEmpty(below) > agyStatuslineMaxRows {
 		return agyPromptBox{}, false
 	}
 	return box, true

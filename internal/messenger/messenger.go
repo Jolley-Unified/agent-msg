@@ -417,6 +417,12 @@ func (sc *sendContext) captureAndFormat() error {
 		return fmt.Errorf("capture prompt: %w", err)
 	}
 	obs, _ := sc.prof.Observe(capture)
+	// A captured Codex draft can be a paste placeholder. It cannot be restored from the screen.
+	if _, codex := sc.prof.(*profile.Codex); codex {
+		if obs.Prompt != "" || !(obs.State == profile.StateIdle || (sc.opts.Force && obs.State == profile.StateProcessing)) {
+			return refusedf("target %s has a draft or no longer has an empty Codex prompt", sc.opts.Target)
+		}
+	}
 	sc.savedObs = obs
 	sc.result.SavedPrompt = obs.Prompt
 	if sc.result.SavedPrompt != "" {
