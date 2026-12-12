@@ -15,6 +15,7 @@ func TestCodexObserve(t *testing.T) {
 		{"idle", idle, StateIdle, ""},
 		{"busy", "• Working (3m 01s • esc to interrupt)\n  ↳ Tip: example\n" + idle, StateProcessing, ""},
 		{"boxed", rule + "\n› Ask Codex to do anything\n" + rule + "\n" + status + "\n" + hint, StateIdle, ""},
+		{"wrapped status", rule + "\n› Ask Codex to do anything\n" + rule + "\n  GPT-6.3-Astra xhigh · /private/tmp/mc-park-probe · Context 2% used · weekly\n  43% left · Reply with ok\n  ← for agents · ? for shortcuts                      ⚠ 2 warnings · f2 to view", StateIdle, ""},
 		{"draft", "\n› first\n  second\n\n" + status, StateTyping, "first\n  second"},
 		{"typed placeholder", "\n› Ask Codex to do anything\n\n" + status, StateTyping, "Ask Codex to do anything"},
 		{"menu", "  Select Model and Effort\n› 1. GPT-6.3-Astra\n  enter select · esc back", StateModal, ""},
