@@ -10,10 +10,13 @@ import (
 type Codex struct{}
 
 var (
-	codexModel = regexp.MustCompile(`(?i)^  gpt-[0-9][^·]* · `)
-	codexPaste = regexp.MustCompile(`^\[Pasted Content [0-9]+ chars?\]$`)
-	codexBusy  = regexp.MustCompile(`(?m)^[•◦] .*\(.*esc to interrupt\)`)
+	codexModel       = regexp.MustCompile(`(?i)^  gpt-[0-9][^·]* · `)
+	codexPaste       = regexp.MustCompile(`^\[Pasted Content [0-9]+ chars?\]$`)
+	codexBusy        = regexp.MustCompile(`(?m)^[•◦] .*\(.*esc to interrupt\)`)
+	codexFooterModal = regexp.MustCompile(`(?i)^  (?:\d+\.\s|enter\s+(?:to\s+)?(?:confirm|select)|esc\s+(?:to\s+)?(?:cancel|back))`)
 )
+
+const maxCodexFooterLines = 4
 
 func (c *Codex) Name() string { return "codex" }
 
@@ -27,8 +30,13 @@ func (c *Codex) Observe(capture string) (Observation, bool) {
 		return Observation{State: StateModal}, true
 	}
 	// Codex draws the composer edges as rules or as blank rows with a background.
+	// In narrow panes or long worktree paths, the status line wraps onto multiple
+	// indented lines above the shortcuts footer.
 	end := len(lines) - 1
-	if end > 0 && !codexModel.MatchString(lines[end]) {
+	for stepped := 0; stepped < maxCodexFooterLines && end > 0 && !codexModel.MatchString(lines[end]); stepped++ {
+		if !strings.HasPrefix(lines[end], "  ") || codexFooterModal.MatchString(lines[end]) {
+			break
+		}
 		end--
 	}
 	if end < 3 || !codexModel.MatchString(lines[end]) {
