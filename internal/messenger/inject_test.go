@@ -310,3 +310,18 @@ func TestInjectAndVerify_DoesNotTypeAgainAfterEnter(t *testing.T) {
 		t.Errorf("pressed clear %d times, want 1 on the way out", got)
 	}
 }
+
+func TestCodexDoesNotClearDraftOrChangedPane(t *testing.T) {
+	for _, frame := range []string{
+		"\n› user draft\n\n  GPT-6.3-Astra high · ~",
+		"\n› [Pasted Content 2500 chars]\n\n  GPT-6.3-Astra high · ~",
+		"Select Model and Effort\n› 1. GPT-6.3-Astra\n  enter select · esc back",
+		"$ ",
+	} {
+		sc, exec := newInjectContextWithProfile(t, &profile.Codex{}, "hello", []string{frame})
+		sc.opts.Force = true
+		if err := sc.captureAndFormat(); err == nil || outcomeOf(err) != OutcomeRefused || len(exec.calls) != 0 {
+			t.Fatalf("expected refusal with no keypresses, got %v %v", err, exec.calls)
+		}
+	}
+}

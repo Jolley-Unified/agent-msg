@@ -468,3 +468,14 @@ func TestRegistrySeparatesClaudeCodeAndAgyCleanly(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyRunningTimer(t *testing.T) {
+	const rule = "────────────────────────"
+	for _, text := range []string{"", "draft"} {
+		frame := rule + "\n> " + text + "\n" + rule + "\n  ● [16:13:40] 1m 15s timer running\n" + rule + "\n[Gemini 4 Neon]"
+		p, obs := NewRegistry().Detect(frame)
+		if p == nil || p.Name() != "agy" || !obs.State.AcceptsInput() || obs.Prompt != text {
+			t.Fatalf("unexpected timer frame %T %+v", p, obs)
+		}
+	}
+}

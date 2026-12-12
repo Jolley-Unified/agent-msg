@@ -29,7 +29,7 @@ internal/
     frame.go            Bottom-anchored viewport slicing and whitespace normalization
     claudecode.go       Claude Code profile (bottom-chrome detection, prompt parsing, paste chip)
     agy.go              Antigravity CLI profile (fenced box, overlays, scrolled tail, bracketed paste)
-    codex.go            Codex stub profile
+    codex.go            Codex CLI profile
     registry.go         Auto-detect which profile matches a pane
 
   messenger/            Message delivery state machine

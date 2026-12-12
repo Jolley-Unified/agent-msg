@@ -9,9 +9,9 @@ type Registry struct {
 func NewRegistry() *Registry {
 	return &Registry{
 		profiles: []TUIProfile{
+			&Codex{},
 			&ClaudeCode{},
 			&Agy{},
-			&Codex{},
 		},
 	}
 }

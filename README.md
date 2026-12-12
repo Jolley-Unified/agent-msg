@@ -219,7 +219,7 @@ agent-msg uses a profile system to support different TUI applications:
 |---------|--------|-----------|
 | Claude Code | Full support | Bottom chrome (`5h:...`, `⏵`, or Claude modal footer), `❯` prompt |
 | Antigravity CLI (`agy`) | Full support | Fenced `>` prompt box, agy dialog footers, column-0 spinner/tip, startup splash |
-| Codex | Stub | Not yet implemented |
+| Codex CLI | tmux | `›` composer and GPT status line. Waits during turns unless forced. Refuses a draft because a paste placeholder cannot restore its contents. |
 
 ### Adding a profile
 
