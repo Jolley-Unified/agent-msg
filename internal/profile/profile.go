@@ -69,12 +69,18 @@ type Observation struct {
 	promptBox string
 
 	// pasteChip is true when the TUI collapsed a paste into a placeholder chip
-	// (such as Claude Code's "[Pasted text #1]").
+	// (such as Claude Code's "[Pasted text #1]" or agy's "[Pasted text #1 +18 lines]").
 	pasteChip bool
 
 	// scrolledTail holds the visible trailing lines when the TUI scrolled the top
 	// of a tall prompt out of view (such as agy's "↑ 10 more lines").
 	scrolledTail string
+}
+
+// HasPasteChip reports whether the observed prompt contains a collapsed paste placeholder
+// whose original text cannot be read back from the screen.
+func (o Observation) HasPasteChip() bool {
+	return o.pasteChip
 }
 
 // Contains reports whether the observed prompt holds expected text — verbatim or

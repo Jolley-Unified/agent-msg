@@ -325,3 +325,29 @@ func TestCodexDoesNotClearDraftOrChangedPane(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyInjectAndVerify_DeliversLongMultilinePasteChip(t *testing.T) {
+	longMulti := strings.Repeat("line of text\n", 20)
+	captures := []string{
+		agyPaneWithPrompt("[Pasted text #1 +20 lines]"),
+		agyPaneWithPrompt(""),
+	}
+	sc, exec := newInjectContextWithProfile(t, &profile.Agy{}, longMulti, captures)
+	if err := sc.injectAndVerify(); err != nil {
+		t.Fatalf("injectAndVerify failed on agy paste chip: %v", err)
+	}
+	if !exec.hasCall("paste-buffer", "-p") {
+		t.Fatalf("expected bracketed paste (-p), calls=%v", exec.calls)
+	}
+	if got := exec.count(tmux.KeyEnter); got != 1 {
+		t.Errorf("pressed Enter %d times, want 1", got)
+	}
+}
+
+func TestAgyDoesNotClearExistingPasteChipDraft(t *testing.T) {
+	frame := agyPaneWithPrompt("[Pasted text #1 +18 lines]")
+	sc, exec := newInjectContextWithProfile(t, &profile.Agy{}, "hello", []string{frame})
+	if err := sc.captureAndFormat(); err == nil || outcomeOf(err) != OutcomeRefused || len(exec.calls) != 0 {
+		t.Fatalf("expected refusal with no keypresses on existing paste chip draft, got %v %v", err, exec.calls)
+	}
+}

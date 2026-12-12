@@ -479,3 +479,103 @@ func TestAgyRunningTimer(t *testing.T) {
 		}
 	}
 }
+
+// Live Antigravity CLI 1.5.29 captures of collapsed paste chips (multi-line and long single-line).
+const agyMultilinePasteChipPane = `────────────────────────────────────────────────────────────────────────
+> [Pasted text #1 +18 lines]
+────────────────────────────────────────────────────────────────────────
+[Gemini 4 Neon (XHigh)] │ 5h: 47% (resets in 3h 8m) │ Weekly: 79% (resets in 1d 0h 44m) │ Context: 0.0%`
+
+const agyCharCountPasteChipPane = `────────────────────────────────────────────────────────────────────────
+> [Pasted text #2 1200 chars]
+────────────────────────────────────────────────────────────────────────
+[Gemini 4 Neon (XHigh)] │ 5h: 47% (resets in 3h 8m) │ Weekly: 79% (resets in 1d 0h 44m) │ Context: 0.0%`
+
+func TestAgyPasteChipCountsAsThePastedMessage(t *testing.T) {
+	for name, frame := range map[string]string{
+		"line count chip": agyMultilinePasteChipPane,
+		"char count chip": agyCharCountPasteChipPane,
+	} {
+		t.Run(name, func(t *testing.T) {
+			obs, ok := agy.Observe(frame)
+			if !ok {
+				t.Fatalf("Observe() ok = false, want true")
+			}
+			if obs.State != StateTyping {
+				t.Errorf("Observe.State = %v, want typing", obs.State)
+			}
+			if !obs.HasPasteChip() {
+				t.Errorf("HasPasteChip() = false, want true")
+			}
+			if !obs.Contains("a long multi-line message that agy collapsed") {
+				t.Errorf("Contains() = false for paste chip, want true")
+			}
+		})
+	}
+	empty, _ := agy.Observe(agyIdlePane)
+	if empty.HasPasteChip() || empty.Contains("a long multi-line message") {
+		t.Errorf("empty prompt reported paste chip or Contains() = true")
+	}
+}
+
+// Live Antigravity CLI 1.5.29 capture while a background command runs between turns.
+const agyBackgroundJobIdlePane = `  Waiting on make test-cljs-emr (task-393) to complete Ticket 02.
+
+────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────
+  ● [19:41:26] cd /work/repo && make test-cljs-emr running
+────────────────────────────────────────────────────────────────────────
+[Gemini 4 Neon (High)] │ 5h: 23% (resets in 3h 13m) │ Weekly: 73% (resets in 1d 0h 49m) │ Context: 47.0%`
+
+// Live Antigravity CLI 1.5.29 capture while actively processing with a background job tray.
+const agyBackgroundJobProcessingPane = `⣽  Running command...
+────────────────────────────────────────────────────────────────────────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────────────────────────────────────────────────────────────────────────
+  ● [20:38:49] make -C ~/dev/agent-msg test 2>&1 | tail -n 30 running
+────────────────────────────────────────────────────────────────────────
+[Gemini 4 Neon (High)] │ 5h: 46% (resets in 3h 9m) │ Weekly: 79% (resets in 1d 0h 45m)`
+
+const agyMultipleBackgroundJobsPane = `────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────
+  ● [19:41:26] make test-cljs-emr running
+  ● [19:42:01] 5m timer running
+────────────────────────────────────────────────────────────────────────
+[Gemini 4 Neon (High)] │ 5h: 23% (resets in 3h 13m)`
+
+func TestAgyObserveBackgroundJobTray(t *testing.T) {
+	tests := []struct {
+		name      string
+		capture   string
+		wantState State
+	}{
+		{"idle with background command", agyBackgroundJobIdlePane, StateIdle},
+		{"processing with background command", agyBackgroundJobProcessingPane, StateProcessing},
+		{"idle with multiple tray rows", agyMultipleBackgroundJobsPane, StateIdle},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prof, obs := NewRegistry().Detect(tt.capture)
+			if prof == nil || prof.Name() != "agy" {
+				t.Fatalf("Detect() = %v, want agy", prof)
+			}
+			if obs.State != tt.wantState {
+				t.Errorf("obs.State = %v, want %v", obs.State, tt.wantState)
+			}
+		})
+	}
+
+	// An unclosed tray or arbitrary non-tray rows below the prompt box must not match.
+	unclosedTray := "────────────────────────────────────────────────────────────────────────\n" +
+		">\n" +
+		"────────────────────────────────────────────────────────────────────────\n" +
+		"  ● [19:41:26] make test running\n" +
+		"extra line 1\n" +
+		"extra line 2\n" +
+		"extra line 3"
+	if _, ok := agy.Observe(unclosedTray); ok {
+		t.Error("Observe() accepted an unclosed background job tray with trailing lines")
+	}
+}
