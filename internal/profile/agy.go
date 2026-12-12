@@ -23,7 +23,10 @@ var (
 	// from closing the prompt box early.
 	agyRulePattern = regexp.MustCompile(`^─{20,}$`)
 
-	agyTimerPattern = regexp.MustCompile(`^\s*● \[\d\d:\d\d:\d\d\] (?:\d+[hms] )+timers? running\s*$`)
+	// agyBackgroundJobPattern matches one row of the tray that agy draws between the
+	// prompt box and the statusline while a background command or timer runs
+	// (for example "  ● [19:41:26] make test running" or "  ● [16:13:40] 1m 15s timer running").
+	agyBackgroundJobPattern = regexp.MustCompile(`^\s*\S\s+\[\d{2}:\d{2}:\d{2}\]\s`)
 
 	// agyPromptPattern matches agy's plain ASCII '>' prompt marker.
 	agyPromptPattern = regexp.MustCompile(`^>(\s|$)`)
@@ -35,6 +38,10 @@ var (
 	// agyScrollIndicatorPattern matches the top row agy renders when a tall prompt
 	// scrolls out of view (e.g. "↑ 10 more lines").
 	agyScrollIndicatorPattern = regexp.MustCompile(`^↑\s+\d+\s+more\s+lines?$`)
+
+	// agyPasteChipPattern matches the placeholder chip that agy renders in place of a
+	// long or multi-line paste (for example "[Pasted text #1 +18 lines]" or "[Pasted text #2 1200 chars]").
+	agyPasteChipPattern = regexp.MustCompile(`\[Pasted text #\d+[^\]]*\]`)
 
 	// agyDialogFooterPattern matches the key-hint footer rendered at the bottom of
 	// agy overlays (trust, command/edit permission, question picker, /model, /config,
@@ -156,6 +163,7 @@ func observeAgyPromptBox(lines []string, box agyPromptBox) Observation {
 	obs := Observation{
 		Prompt:       box.prompt,
 		promptBox:    box.raw,
+		pasteChip:    agyPasteChipPattern.MatchString(box.prompt),
 		scrolledTail: box.scrolledTail,
 	}
 	if isAgyProcessingAbove(lines, box.topRule) {
@@ -247,15 +255,28 @@ func findAgyPromptBoxAtBottom(lines []string) (agyPromptBox, bool) {
 	if !ok {
 		return agyPromptBox{}, false
 	}
-	below := lines[box.bottomRule+1:]
-	// A running timer adds a separate strip between the prompt and the status line.
-	if len(below) >= 2 && agyTimerPattern.MatchString(below[0]) && isAgyRule(below[1]) {
-		below = below[2:]
-	}
+	below := lines[endOfAgyBackgroundJobs(lines, box.bottomRule+1):]
 	if countNonEmpty(below) > agyStatuslineMaxRows {
 		return agyPromptBox{}, false
 	}
 	return box, true
+}
+
+// endOfAgyBackgroundJobs returns the index after any closed tray strips of background job
+// or timer rows starting at start. It returns start when no closed tray sits at start.
+func endOfAgyBackgroundJobs(lines []string, start int) int {
+	pos := start
+	for pos < len(lines) {
+		end := pos
+		for end < len(lines) && agyBackgroundJobPattern.MatchString(lines[end]) {
+			end++
+		}
+		if end == pos || end == len(lines) || !isAgyRule(lines[end]) {
+			break
+		}
+		pos = end + 1
+	}
+	return pos
 }
 
 // findAgyPromptBoxAbove locates the lowest fenced '>' prompt box whose closing rule

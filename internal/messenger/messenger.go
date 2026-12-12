@@ -423,6 +423,10 @@ func (sc *sendContext) captureAndFormat() error {
 			return refusedf("target %s has a draft or no longer has an empty Codex prompt", sc.opts.Target)
 		}
 	}
+	// A collapsed paste chip cannot be restored from the screen after clearing the prompt.
+	if obs.HasPasteChip() {
+		return refusedf("target %s has a paste chip in its prompt; refusing to clear an un-restorable draft", sc.opts.Target)
+	}
 	sc.savedObs = obs
 	sc.result.SavedPrompt = obs.Prompt
 	if sc.result.SavedPrompt != "" {

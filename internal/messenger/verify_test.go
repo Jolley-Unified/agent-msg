@@ -113,6 +113,38 @@ func TestVerifyInBuffer_AgyScrolledTallPrompt(t *testing.T) {
 	}
 }
 
+func TestVerifyInBuffer_AgyPasteChip(t *testing.T) {
+	for _, chip := range []string{"[Pasted text #1 +18 lines]", "[Pasted text #2 1200 chars]"} {
+		capture := func() (string, error) {
+			return agyPaneWithPrompt(chip), nil
+		}
+		ok, err := VerifyInBuffer(capture, "a long multi-line\norchestrator message", fakeAgy)
+		if err != nil {
+			t.Fatalf("unexpected error for %s: %v", chip, err)
+		}
+		if !ok {
+			t.Errorf("expected VerifyInBuffer true for agy chip %s", chip)
+		}
+	}
+}
+
+func TestVerifyDelivered_AgyPasteChip(t *testing.T) {
+	var calls atomic.Int32
+	capture := func() (string, error) {
+		if calls.Add(1) == 1 {
+			return agyPaneWithPrompt("[Pasted text #1 +18 lines]"), nil
+		}
+		return agyPaneWithPrompt(""), nil
+	}
+	ok, err := VerifyDelivered(capture, "a long multi-line\norchestrator message", fakeAgy)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Error("expected VerifyDelivered true after agy paste chip disappears")
+	}
+}
+
 // --- VerifyDelivered ---
 
 func TestVerifyDelivered_TrueWhenMessageDisappears(t *testing.T) {
